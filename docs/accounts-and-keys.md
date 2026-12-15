@@ -107,3 +107,12 @@ Claude resets use Claude's own endpoints through `api-call`, so a hub client can
 
 - `GET https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1` returns usage with the `cedar_ember` reset listing. A bearer that may not redeem gets usage without it.
 - `POST https://api.anthropic.com/api/organizations/{organization}/reset_rate_limits` with `{"program":"cedar_ember","grant_id":"…","request_id":"…"}` redeems the chosen grant and answers `{"result":"reset"}`, `already_used`, `not_limited` or `ineligible`. Any organization value works, because the funnel uses the account's own. Repeating a `request_id` returns the first answer without redeeming again.
+
+## Custom connection icons
+
+Use **Refresh icon** in the connection editor to look up an icon over HTTPS. The server checks the public host and its registrable domain without sending your API key. The dashboard serves a cached PNG in Usage, Activity, connection forms and key settings. A failed refresh keeps the previous image.
+
+Two independent server options are off by default:
+
+- `AUTO_FETCH_ICONS=1` starts a background lookup when you create a custom connection. Existing connections are not scanned.
+- `GOOGLE_ICON_FALLBACK=1` allows manual and automatic lookups to try Google S2 only after direct lookup fails. This discloses the hostname and potentially the registrable domain to Google, not the base URL path, query or credentials.

@@ -217,7 +217,7 @@ func publicCustomConnection(conn Connection) gin.H {
 		accounts[i] = Account{ID: account.ID, Name: account.Name, Plan: "Upstream key", Status: status, Quotas: []Quota{}}
 	}
 	return gin.H{"id": conn.ID, "provider": conn.Provider, "name": conn.Name, "enabled": conn.Enabled, "createdAt": conn.CreatedAt, "accounts": accounts, "archivedAccounts": []Account{}, "models": conn.Models, "syncedAt": nil, "error": nil, "hasApiKey": true, "hasManagementAccess": true,
-		"baseUrl": conn.BaseURL, "wireApi": conn.WireAPI, "supportsStreaming": conn.SupportsStreaming, "supportsNonStreaming": conn.SupportsNonStreaming, "supportsWebSockets": conn.SupportsWebSockets,
+		"iconUrl": connectionIconURL(conn), "baseUrl": conn.BaseURL, "wireApi": conn.WireAPI, "supportsStreaming": conn.SupportsStreaming, "supportsNonStreaming": conn.SupportsNonStreaming, "supportsWebSockets": conn.SupportsWebSockets,
 		"providerId": conn.ProviderID, "openCodeProviderId": conn.OpenCodeProviderID, "openCodePackage": conn.OpenCodePackage, "modelName": conn.ModelName, "modelContextWindow": conn.ModelContextWindow, "modelOutputLimit": conn.ModelOutputLimit}
 }
 
@@ -241,6 +241,9 @@ func (a *App) createCustomConnection(c *gin.Context, settings customSettings, ap
 	public := publicCustomConnection(conn)
 	if a.save(c, func(d *diskState) error { d.Connections[conn.ID] = conn; return nil }) {
 		c.JSON(201, public)
+		if a.AutoFetchIcons {
+			go a.refreshConnectionIcon(conn.ID)
+		}
 	}
 }
 
