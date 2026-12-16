@@ -21,6 +21,7 @@ export interface Billing {
   anchor: string;
 }
 export interface Account {
+  proxyAddress?: string;
   id: string;
   name: string;
   email: string;
@@ -47,6 +48,8 @@ export interface Account {
   };
 }
 export interface PublicConnection {
+  connectorRouting?: { weight: number; maxConcurrentRequests: number | null };
+  proxyAddress?: string;
   id: string;
   provider: Provider;
   name: string;
@@ -82,13 +85,22 @@ export interface Grant {
   routing?: Routing;
 }
 export interface PublicKey {
+  quotas?: { id: string; usedPercent: number | null }[];
   id: string;
+  baseUrl?: string;
   name: string;
   prefix: string;
   enabled: boolean;
   archivedAt?: string | null;
   expiresAt: string | null;
   dailyLimit: number | null;
+  dailyTokenLimit?: number | null;
+  budgetMode?: "strict" | "actual";
+  monthlyTokenLimit?: number | null;
+  weeklyTokenLimit?: number | null;
+  dailyCostLimitUSD?: number | null;
+  monthlyCostLimitUSD?: number | null;
+  weeklyCostLimitUSD?: number | null;
   maxRequestBodyMiB?: number | null;
   grants: Grant[];
   imported: boolean;
@@ -107,6 +119,7 @@ export interface RequestLog {
   keyName?: string;
   model: string | null;
   status: number;
+  responseStatus?: "completed" | "incomplete" | "failed" | "unknown";
   durationMs: number;
   accountId?: string;
   accountName?: string;
@@ -138,8 +151,7 @@ export interface Cost {
   output: number;
   reasoning: number;
   priced: boolean;
-  // A rough upper bound for a request that reported no usage.
-  estimate?: number;
+  estimated?: boolean;
   model?: string;
   tier?: string;
   version?: string;
@@ -150,14 +162,21 @@ export interface UsageTotals {
   cost: Cost;
   requests: number;
   unpriced: number;
-  // How many of the unpriced requests carry an estimate.
-  estimated?: number;
+  estimatedRequests?: number;
+  confirmed?: UsageTotals;
 }
 export type AccountUsage = Record<string, Record<string, UsageTotals>>;
 export interface DailyUsage extends UsageTotals {
+  connectionId?: string;
   day: string;
   hour?: string;
   provider: string;
+}
+export interface KeyBudgetPeriod {
+  estimated?: { tokens: number; costMicros: number };
+  used: { tokens: number; costMicros: number };
+  reserved: { tokens: number; costMicros: number };
+  unknown: { tokens: number; costMicros: number };
 }
 export const routingStrategies = {
   capacity_weighted: "Capacity weighted",

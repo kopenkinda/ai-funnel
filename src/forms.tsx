@@ -1,4 +1,6 @@
+import { LimitInput, limitValue, parseLimit } from "./limit-input";
 import { useEffect, useId, useState, type FormEvent } from "react";
+import { ConnectionRouting } from "./connection-routing";
 import { HugeiconsIcon as Icon } from "@hugeicons/react";
 import {
   ArrowUpRight01Icon,
@@ -38,7 +40,12 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { DialogFooter } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AccountsPanel } from "./billing.tsx";
-import { CustomAccountsPanel, customSnippets, wireApiName } from "./custom.tsx";
+import {
+  ConnectionUsage,
+  CustomAccountsPanel,
+  customSnippets,
+  wireApiName,
+} from "./custom.tsx";
 import { Spinner } from "@/components/ui/spinner";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -362,8 +369,29 @@ export function KeyForm({
   const formId = useId();
   const privacy = usePrivacy((state) => state.enabled);
   const [name, setName] = useState(clientKey?.name ?? "");
+  const [actualBudget, setActualBudget] = useState(
+    clientKey?.budgetMode === "actual",
+  );
   const [dailyLimit, setDailyLimit] = useState(
     String(clientKey?.dailyLimit ?? ""),
+  );
+  const [dailyTokenLimit, setDailyTokenLimit] = useState(
+    String(clientKey?.dailyTokenLimit ?? ""),
+  );
+  const [monthlyTokenLimit, setMonthlyTokenLimit] = useState(
+    String(clientKey?.monthlyTokenLimit ?? ""),
+  );
+  const [weeklyTokenLimit, setWeeklyTokenLimit] = useState(
+    String(clientKey?.weeklyTokenLimit ?? ""),
+  );
+  const [weeklyCostLimitUSD, setWeeklyCostLimitUSD] = useState(
+    String(clientKey?.weeklyCostLimitUSD ?? ""),
+  );
+  const [dailyCostLimitUSD, setDailyCostLimitUSD] = useState(
+    String(clientKey?.dailyCostLimitUSD ?? ""),
+  );
+  const [monthlyCostLimitUSD, setMonthlyCostLimitUSD] = useState(
+    String(clientKey?.monthlyCostLimitUSD ?? ""),
   );
   const [requestBodyLimit, setRequestBodyLimit] = useState(
     String(clientKey?.maxRequestBodyMiB ?? ""),
@@ -393,12 +421,20 @@ export function KeyForm({
     e.preventDefault();
     setBusy(true);
     setError("");
-    const data = Object.fromEntries(new FormData(e.currentTarget));
+    const formData = new FormData(e.currentTarget);
+    const data = Object.fromEntries(formData);
     try {
       const settings = {
         name: data.name,
+        budgetMode: actualBudget ? "actual" : "strict",
         grants,
-        dailyLimit: data.dailyLimit ? Number(data.dailyLimit) : null,
+        dailyLimit: limitValue(formData, "dailyLimit"),
+        weeklyTokenLimit: limitValue(formData, "weeklyTokenLimit"),
+        weeklyCostLimitUSD: limitValue(formData, "weeklyCostLimitUSD"),
+        dailyTokenLimit: limitValue(formData, "dailyTokenLimit"),
+        monthlyTokenLimit: limitValue(formData, "monthlyTokenLimit"),
+        dailyCostLimitUSD: limitValue(formData, "dailyCostLimitUSD"),
+        monthlyCostLimitUSD: limitValue(formData, "monthlyCostLimitUSD"),
         maxRequestBodyMiB: data.maxRequestBodyMiB
           ? Number(data.maxRequestBodyMiB)
           : null,
@@ -482,7 +518,20 @@ export function KeyForm({
   const dirty =
     !clientKey ||
     name !== clientKey.name ||
-    dailyLimit !== String(clientKey.dailyLimit ?? "") ||
+    actualBudget !== (clientKey.budgetMode === "actual") ||
+    parseLimit(dailyLimit, "dailyLimit") !== (clientKey.dailyLimit ?? null) ||
+    parseLimit(dailyTokenLimit, "dailyTokenLimit") !==
+      (clientKey.dailyTokenLimit ?? null) ||
+    parseLimit(monthlyTokenLimit, "monthlyTokenLimit") !==
+      (clientKey.monthlyTokenLimit ?? null) ||
+    parseLimit(weeklyTokenLimit, "weeklyTokenLimit") !==
+      (clientKey.weeklyTokenLimit ?? null) ||
+    parseLimit(weeklyCostLimitUSD, "weeklyCostLimitUSD") !==
+      (clientKey.weeklyCostLimitUSD ?? null) ||
+    parseLimit(dailyCostLimitUSD, "dailyCostLimitUSD") !==
+      (clientKey.dailyCostLimitUSD ?? null) ||
+    parseLimit(monthlyCostLimitUSD, "monthlyCostLimitUSD") !==
+      (clientKey.monthlyCostLimitUSD ?? null) ||
     requestBodyLimit !== String(clientKey.maxRequestBodyMiB ?? "") ||
     expiresAt !== (clientKey.expiresAt?.slice(0, 10) ?? "") ||
     JSON.stringify(grants) !== JSON.stringify(clientKey.grants);
@@ -554,20 +603,40 @@ export function KeyForm({
             </FieldDescription>
           </Field>
         )}
+        <Field className={rowLayout}>
+          <FieldContent>
+            <FieldLabel htmlFor={`${formId}-request-body-limit`}>
+              Request size limit (MiB)
+            </FieldLabel>
+            <FieldDescription id={`${formId}-request-body-description`}>
+              Set 1 to 1024 MiB, or leave empty for the 50 MiB server default.
+              Applies after decompression too. Upstream limits still apply.
+            </FieldDescription>
+          </FieldContent>
+          <Input
+            id={`${formId}-request-body-limit`}
+            name="maxRequestBodyMiB"
+            type="number"
+            min="1"
+            max="1024"
+            step="1"
+            placeholder="Server default (50)"
+            value={requestBodyLimit}
+            onChange={(e) => setRequestBodyLimit(e.target.value)}
+            aria-describedby={`${formId}-request-body-description`}
+            disabled={busy}
+          />
+        </Field>
         <FieldGroup className={cn(inline ? "gap-6" : "sm:flex-row")}>
           <Field className={rowLayout}>
             <FieldLabel htmlFor={`${formId}-daily-limit`}>
               Requests per day
             </FieldLabel>
-            <Input
+            <LimitInput
               id={`${formId}-daily-limit`}
               name="dailyLimit"
-              type="number"
-              min="1"
-              step="1"
-              placeholder="No limit"
               value={dailyLimit}
-              onChange={(e) => setDailyLimit(e.target.value)}
+              onChange={setDailyLimit}
               disabled={busy}
             />
           </Field>
@@ -587,20 +656,105 @@ export function KeyForm({
               disabled={busy}
             />
           </Field>
+        </FieldGroup>
+        <FieldGroup className={cn(inline ? "gap-6" : "sm:flex-row")}>
           <Field className={rowLayout}>
-            <FieldLabel htmlFor={`${formId}-request-size`}>
-              Request size limit (MiB)
+            <FieldLabel htmlFor={`${formId}-daily-token-limit`}>
+              Tokens per day
             </FieldLabel>
-            <Input
-              id={`${formId}-request-size`}
-              name="maxRequestBodyMiB"
-              type="number"
-              min="1"
-              max="1024"
-              step="1"
-              placeholder="50"
-              value={requestBodyLimit}
-              onChange={(e) => setRequestBodyLimit(e.target.value)}
+            <LimitInput
+              id={`${formId}-daily-token-limit`}
+              name="dailyTokenLimit"
+              value={dailyTokenLimit}
+              onChange={setDailyTokenLimit}
+              disabled={busy}
+            />
+          </Field>
+          <Field className={rowLayout}>
+            <FieldLabel htmlFor={`${formId}-weekly-token-limit`}>
+              Tokens per week
+            </FieldLabel>
+            <LimitInput
+              id={`${formId}-weekly-token-limit`}
+              name="weeklyTokenLimit"
+              value={weeklyTokenLimit}
+              onChange={setWeeklyTokenLimit}
+              disabled={busy}
+            />
+          </Field>
+          <Field className={rowLayout}>
+            <FieldLabel htmlFor={`${formId}-monthly-token-limit`}>
+              Tokens per month
+            </FieldLabel>
+            <LimitInput
+              id={`${formId}-monthly-token-limit`}
+              name="monthlyTokenLimit"
+              value={monthlyTokenLimit}
+              onChange={setMonthlyTokenLimit}
+              disabled={busy}
+            />
+          </Field>
+        </FieldGroup>
+        <Field orientation="horizontal">
+          <Checkbox
+            id={`${formId}-actual-budget`}
+            checked={actualBudget}
+            onCheckedChange={(checked) => setActualBudget(checked === true)}
+            disabled={busy}
+          />
+          <FieldContent>
+            <FieldLabel htmlFor={`${formId}-actual-budget`}>
+              Account for actual usage
+            </FieldLabel>
+            <FieldDescription>
+              Allow conversation continuations without an output cap from
+              Funnel. New requests stop when recorded usage reaches a limit;
+              in-flight requests can exceed it. Missing usage uses an estimate
+              when available.
+            </FieldDescription>
+          </FieldContent>
+        </Field>
+        <FieldDescription>
+          {actualBudget
+            ? "Budgets use recorded usage across HTTP, SSE and WebSockets."
+            : "Strict budgets reserve usage before dispatch, require self-contained text and cap output at 8,192 tokens or a lower requested limit."}{" "}
+          Weekly budgets reset on Monday at 00:00 UTC. Limits accept K, M or B
+          (e.g. 1.5M).
+        </FieldDescription>
+        <FieldGroup className={cn(inline ? "gap-6" : "sm:flex-row")}>
+          <Field className={rowLayout}>
+            <FieldLabel htmlFor={`${formId}-daily-cost-limit`}>
+              Estimated cost per day (USD)
+            </FieldLabel>
+            <LimitInput
+              id={`${formId}-daily-cost-limit`}
+              name="dailyCostLimitUSD"
+              value={dailyCostLimitUSD}
+              onChange={setDailyCostLimitUSD}
+              disabled={busy}
+            />
+          </Field>
+          <Field className={rowLayout}>
+            <FieldLabel htmlFor={`${formId}-weekly-cost-limit`}>
+              Estimated cost per week (USD)
+            </FieldLabel>
+            <LimitInput
+              id={`${formId}-weekly-cost-limit`}
+              name="weeklyCostLimitUSD"
+              value={weeklyCostLimitUSD}
+              onChange={setWeeklyCostLimitUSD}
+              disabled={busy}
+            />
+          </Field>
+          <Field className={rowLayout}>
+            <FieldLabel htmlFor={`${formId}-monthly-cost-limit`}>
+              Estimated cost per month (USD)
+            </FieldLabel>
+            <LimitInput
+              id={`${formId}-monthly-cost-limit`}
+              name="monthlyCostLimitUSD"
+              value={monthlyCostLimitUSD}
+              onChange={setMonthlyCostLimitUSD}
               disabled={busy}
             />
           </Field>
@@ -1000,7 +1154,7 @@ export function ConnectionDetails({
       ? [
           {
             label: "Codex config.toml",
-            text: `model_provider = "ai-funnel"\nmodel = "${model}"\n\n[model_providers.ai-funnel]\nname = "ai-funnel"\nbase_url = "${base}"\nwire_api = "responses"\nenv_key = "AI_FUNNEL_KEY"\nrequires_openai_auth = false\nsupports_websockets = true`,
+            text: `model_provider = "ai-funnel"\nmodel = "${model}"\n\n[model_providers.ai-funnel]\nname = "ai-funnel"\nbase_url = "${base}"\nusage_url = "${base}/usage/me"\nwire_api = "responses"\nenv_key = "AI_FUNNEL_KEY"\nrequires_openai_auth = false\nsupports_websockets = true`,
           },
         ]
       : [
@@ -1018,6 +1172,8 @@ export function ConnectionDetails({
             {custom ? "Upstream keys" : "Accounts"}
           </TabsTrigger>
           <TabsTrigger value="setup">Setup</TabsTrigger>
+          <TabsTrigger value="usage">Usage</TabsTrigger>
+          <TabsTrigger value="connector-routing">Routing</TabsTrigger>
         </TabsList>
         <TabsContent value="accounts" className="pt-2">
           {custom ? (
@@ -1029,6 +1185,12 @@ export function ConnectionDetails({
               onSignIn={onSignIn}
             />
           )}
+        </TabsContent>
+        <TabsContent value="usage" className="pt-4">
+          <ConnectionUsage connection={c} />
+        </TabsContent>
+        <TabsContent value="connector-routing" className="pt-4">
+          <ConnectionRouting connection={c} onSaved={onSaved} />
         </TabsContent>
         <TabsContent value="setup" className="flex flex-col gap-6 pt-4">
           <div className="flex items-center gap-3">
@@ -1085,7 +1247,7 @@ export function ConnectionDetails({
                   ))}
                 </ToggleGroup>
               )}
-              <pre className="overflow-x-auto rounded-2xl border bg-muted/40 p-4 text-xs leading-6">
+              <pre className="funnel-scrollbar overflow-x-auto rounded-2xl border bg-muted/40 p-4 text-xs leading-6">
                 <code>{snippet.text}</code>
               </pre>
               <FieldDescription>

@@ -41,6 +41,11 @@ func main() {
 	if e = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
 		log.Fatal("Another service is using this data directory")
 	}
+	if os.Getenv("OPENROUTER_PRICES") == "1" {
+		if e = funnel.LoadOpenRouterPrices(context.Background()); e != nil {
+			log.Printf("ai-funnel: Gemini prices not loaded from OpenRouter: %v", e)
+		}
+	}
 	store, e := funnel.NewStore(dir, os.Getenv("ADMIN_TOKEN"))
 	if e != nil {
 		log.Fatal(e)
@@ -75,6 +80,9 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if err := store.CloseDueBudgetEstimates(time.Now().UTC()); err != nil {
+					log.Printf("ai-funnel: could not save budget estimates: %v", err)
+				}
 				app.CheckExpiringResets(ctx)
 			}
 		}

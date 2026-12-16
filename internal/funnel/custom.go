@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -35,6 +37,8 @@ var customIdentifier = regexp.MustCompile(`^([A-Za-z_-][A-Za-z0-9_-]{0,63})?$`)
 // customSettings is what the dashboard may set on a custom connection.
 // Absent fields keep their value.
 type customSettings struct {
+	ProxyURL             *string   `json:"proxyUrl"`
+	ClearProxy           bool      `json:"clearProxy"`
 	Enabled              *bool     `json:"enabled"`
 	Name                 *string   `json:"name"`
 	BaseURL              *string   `json:"baseUrl"`
@@ -60,6 +64,9 @@ func setIfGiven[T any](dst, src *T) {
 // apply sets the supplied fields and validates the result. Its errors are
 // shown in the dashboard.
 func (s customSettings) apply(conn *Connection) error {
+	if err := applyProxy(&conn.ProxyURL, s.ProxyURL, s.ClearProxy); err != nil {
+		return err
+	}
 	setIfGiven(&conn.Enabled, s.Enabled)
 	setIfGiven(&conn.Name, s.Name)
 	setIfGiven(&conn.BaseURL, s.BaseURL)
@@ -177,7 +184,14 @@ func customModels(ctx context.Context, conn Connection) ([]string, error) {
 	}
 	request.Header.Set("Authorization", "Bearer "+account.APIKey)
 	request.Header.Set("Accept", "application/json")
-	response, err := customHTTP.Do(request)
+	client, err := customClient(conn, *account)
+	if err != nil {
+		return nil, err
+	}
+	if client != customHTTP {
+		defer client.CloseIdleConnections()
+	}
+	response, err := client.Do(request)
 	if err != nil {
 		return nil, err
 	}
@@ -186,20 +200,24 @@ func customModels(ctx context.Context, conn Connection) ([]string, error) {
 		Data []struct {
 			ID string `json:"id"`
 		} `json:"data"`
-		// Codex's own catalog, such as another Funnel's backend-api/codex URL.
 		Models []struct {
+			ID   string `json:"id"`
 			Slug string `json:"slug"`
 		} `json:"models"`
 	}
 	if response.StatusCode != 200 || json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&data) != nil {
 		return nil, fmt.Errorf("model catalog unavailable")
 	}
-	var ids []string
+	ids := make([]string, 0, len(data.Data)+len(data.Models))
 	for _, model := range data.Data {
 		ids = append(ids, model.ID)
 	}
 	for _, model := range data.Models {
-		ids = append(ids, model.Slug)
+		id := strings.TrimSpace(model.ID)
+		if id == "" {
+			id = strings.TrimSpace(model.Slug)
+		}
+		ids = append(ids, id)
 	}
 	if ids = normalizeCustomModels(ids); len(ids) == 0 {
 		return nil, fmt.Errorf("model catalog is empty")
@@ -208,31 +226,38 @@ func customModels(ctx context.Context, conn Connection) ([]string, error) {
 }
 
 func publicCustomConnection(conn Connection) gin.H {
+	conn.Models = normalizeCustomModels(conn.Models)
 	accounts := make([]Account, len(conn.CustomAccounts))
 	for i, account := range conn.CustomAccounts {
 		status := "active"
 		if !account.Enabled {
 			status = "paused"
 		}
-		accounts[i] = Account{ID: account.ID, Name: account.Name, Plan: "Upstream key", Status: status, Quotas: []Quota{}}
+		accounts[i] = Account{ID: account.ID, Name: account.Name, Plan: "Upstream key", Status: status, Quotas: []Quota{}, ProxyAddress: publicProxy(account.ProxyURL)}
 	}
 	return gin.H{"id": conn.ID, "provider": conn.Provider, "name": conn.Name, "enabled": conn.Enabled, "createdAt": conn.CreatedAt, "accounts": accounts, "archivedAccounts": []Account{}, "models": conn.Models, "syncedAt": nil, "error": nil, "hasApiKey": true, "hasManagementAccess": true,
-		"baseUrl": conn.BaseURL, "wireApi": conn.WireAPI, "supportsStreaming": conn.SupportsStreaming, "supportsNonStreaming": conn.SupportsNonStreaming, "supportsWebSockets": conn.SupportsWebSockets,
+		"connectorRouting": conn.ConnectorRouting,
+		"baseUrl":          conn.BaseURL, "wireApi": conn.WireAPI, "supportsStreaming": conn.SupportsStreaming, "supportsNonStreaming": conn.SupportsNonStreaming, "proxyAddress": publicProxy(conn.ProxyURL), "supportsWebSockets": conn.SupportsWebSockets,
 		"providerId": conn.ProviderID, "openCodeProviderId": conn.OpenCodeProviderID, "openCodePackage": conn.OpenCodePackage, "modelName": conn.ModelName, "modelContextWindow": conn.ModelContextWindow, "modelOutputLimit": conn.ModelOutputLimit}
 }
 
 func (a *App) createCustomConnection(c *gin.Context, settings customSettings, apiKey string) {
 	conn := Connection{ID: "custom-" + token()[:16], Provider: "custom", Enabled: true, CreatedAt: now(), SupportsStreaming: true, SupportsNonStreaming: true}
-	account, err := newCustomAccount("Primary upstream key", apiKey)
-	if err == nil {
-		err = settings.apply(&conn)
-	}
+	err := settings.apply(&conn)
 	if err != nil {
 		fail(c, 400, err.Error())
 		return
 	}
-	conn.CustomAccounts = []CustomAccount{account}
-	if len(conn.Models) == 0 {
+	conn.CustomAccounts = []CustomAccount{}
+	if strings.TrimSpace(apiKey) != "" {
+		account, err := newCustomAccount("Primary upstream key", apiKey)
+		if err != nil {
+			fail(c, 400, err.Error())
+			return
+		}
+		conn.CustomAccounts = append(conn.CustomAccounts, account)
+	}
+	if len(conn.Models) == 0 && len(conn.CustomAccounts) > 0 {
 		if conn.Models, err = customModels(c.Request.Context(), conn); err != nil {
 			fail(c, 502, "Could not read the upstream model list. Check the base URL and upstream key, or enter the models under Advanced settings.")
 			return
@@ -296,7 +321,7 @@ func (a *App) customRoute(c *gin.Context, conn Connection, parts []string, m str
 			fail(c, 400, err.Error())
 			return true
 		}
-		if len(conn.Models) == 0 {
+		if len(conn.Models) == 0 && pickCustomAccount(conn, nil) != nil {
 			models, ok := discover()
 			if !ok {
 				return true
@@ -310,31 +335,49 @@ func (a *App) customRoute(c *gin.Context, conn Connection, parts []string, m str
 		}
 	case len(parts) == 1 && parts[0] == "accounts" && m == "POST":
 		var b struct {
-			Name   string `json:"name"`
-			APIKey string `json:"apiKey"`
+			Name     string  `json:"name"`
+			APIKey   string  `json:"apiKey"`
+			ProxyURL *string `json:"proxyUrl"`
 		}
 		if !decode(c, &b) {
 			return true
 		}
 		account, err := newCustomAccount(b.Name, b.APIKey)
+		if err == nil {
+			err = applyProxy(&account.ProxyURL, b.ProxyURL, false)
+		}
 		if err != nil {
 			fail(c, 400, err.Error())
 			return true
 		}
-		a.changeCustomConnection(c, conn.ID, func(conn *Connection) error {
-			conn.CustomAccounts = append(conn.CustomAccounts, account)
+		conn.CustomAccounts = append(conn.CustomAccounts, account)
+		var discovered []string
+		if len(conn.Models) == 0 {
+			if models, err := customModels(c.Request.Context(), conn); err == nil {
+				discovered = models
+			}
+		}
+		a.changeCustomConnection(c, conn.ID, func(current *Connection) error {
+			current.CustomAccounts = append(current.CustomAccounts, account)
+			if current.BaseURL == conn.BaseURL && len(current.Models) == 0 && len(discovered) > 0 {
+				current.Models = discovered
+			}
 			return nil
 		})
 	case len(parts) == 2 && parts[0] == "accounts" && (m == "PATCH" || m == "DELETE"):
 		var b struct {
-			Enabled *bool `json:"enabled"`
+			Enabled    *bool   `json:"enabled"`
+			Name       *string `json:"name"`
+			APIKey     *string `json:"apiKey"`
+			ProxyURL   *string `json:"proxyUrl"`
+			ClearProxy bool    `json:"clearProxy"`
 		}
 		if m == "PATCH" {
 			if !decode(c, &b) {
 				return true
 			}
-			if b.Enabled == nil {
-				fail(c, 400, "Supply the account state.")
+			if b.Enabled == nil && b.Name == nil && b.APIKey == nil && b.ProxyURL == nil && !b.ClearProxy {
+				fail(c, 400, "Supply account settings.")
 				return true
 			}
 		}
@@ -344,9 +387,20 @@ func (a *App) customRoute(c *gin.Context, conn Connection, parts []string, m str
 					continue
 				}
 				if m == "PATCH" {
-					conn.CustomAccounts[i].Enabled = *b.Enabled
-				} else if len(conn.CustomAccounts) == 1 {
-					return fmt.Errorf("Keep at least one upstream key on this connection.")
+					setIfGiven(&account.Enabled, b.Enabled)
+					setIfGiven(&account.Name, b.Name)
+					if err := applyProxy(&account.ProxyURL, b.ProxyURL, b.ClearProxy); err != nil {
+						return err
+					}
+					if b.APIKey != nil && strings.TrimSpace(*b.APIKey) != "" {
+						account.APIKey = *b.APIKey
+					}
+					validated, err := newCustomAccount(account.Name, account.APIKey)
+					if err != nil {
+						return err
+					}
+					account.Name, account.APIKey = validated.Name, validated.APIKey
+					conn.CustomAccounts[i] = account
 				} else {
 					conn.CustomAccounts = slices.Delete(conn.CustomAccounts, i, i+1)
 				}
@@ -360,14 +414,13 @@ func (a *App) customRoute(c *gin.Context, conn Connection, parts []string, m str
 	return true
 }
 
-// customUsage is what a Responses or Chat Completions body reports about
-// itself. The two APIs name the same counts differently.
+// customUsage is the token usage in a Responses or Chat Completions body.
+// The two APIs name the same counts differently.
 type customUsage struct {
-	// A Responses stream event's type. The last one says how it ended.
-	Type        string `json:"type"`
-	Model       string `json:"model"`
-	ServiceTier string `json:"service_tier"`
-	Usage       *struct {
+	Model          string `json:"model"`
+	ServiceTier    string `json:"service_tier"`
+	ResponseStatus string `json:"-"`
+	Usage          *struct {
 		Input             int64              `json:"input_tokens"`
 		Prompt            int64              `json:"prompt_tokens"`
 		Output            int64              `json:"output_tokens"`
@@ -380,13 +433,6 @@ type customUsage struct {
 	} `json:"usage"`
 	// Responses stream events wrap the response object.
 	Response *customUsage `json:"response"`
-	// A Chat Completions stream ends each choice with a finish reason.
-	Choices []struct {
-		FinishReason string `json:"finish_reason"`
-	} `json:"choices"`
-	// Services such as OpenRouter report a mid-stream Chat Completions
-	// failure as a chunk with an error object.
-	Error any `json:"error"`
 }
 
 type customTokenDetails struct {
@@ -395,23 +441,11 @@ type customTokenDetails struct {
 }
 
 // readCustomUsage returns the model, service tier and tokens a response
-// reported, and how it ended: "done", "failed", or empty when a stream stopped
-// before saying. A stream reports these in its data events, the last two last.
-func readCustomUsage(body []byte, stream bool) (model, tier string, tokens *Tokens, end string) {
+// reported. A stream reports them in its data events, the tokens near the end.
+func readCustomUsage(body []byte, stream bool) (model, tier string, tokens *Tokens) {
 	read := func(data []byte) {
 		var v customUsage
 		_ = json.Unmarshal(data, &v)
-		// An incomplete response stopped at its output limit or a content
-		// filter, as a Chat Completions finish reason of length does. It ended.
-		ended := string(bytes.TrimSpace(data)) == "[DONE]" || v.Type == "response.completed" || v.Type == "response.incomplete"
-		for _, choice := range v.Choices {
-			ended = ended || choice.FinishReason != ""
-		}
-		if v.Type == "response.failed" || v.Type == "error" || v.Error != nil {
-			end = "failed"
-		} else if ended {
-			end = cmp.Or(end, "done")
-		}
 		if v.Response != nil {
 			v = *v.Response
 		}
@@ -430,23 +464,108 @@ func readCustomUsage(body []byte, stream bool) (model, tier string, tokens *Toke
 	}
 	if !stream {
 		read(body)
-		return model, tier, tokens, "done"
+		return
 	}
-	// An event ends at a blank line and may spread its data over several
-	// lines. Clients drop an event cut off before its blank line, and so does
-	// this. The text after the last newline is not a whole line.
-	lines := bytes.Split(body, []byte("\n"))
-	var event []byte
-	for _, line := range lines[:len(lines)-1] {
-		line = bytes.TrimSpace(line)
-		if data, ok := bytes.CutPrefix(line, []byte("data:")); ok {
-			event = append(append(event, data...), '\n')
-		} else if len(line) == 0 {
-			read(event)
-			event = nil
+	for _, data := range customSSEDataEvents(body) {
+		if data != "" && data != "[DONE]" {
+			read([]byte(data))
 		}
 	}
 	return
+}
+
+// customSSEDataEvents reconstructs complete SSE events before JSON decoding.
+// One event may span multiple data: lines, which is common for Responses
+// usage events and cannot be decoded line by line.
+func customSSEDataEvents(body []byte) []string {
+	text := strings.ReplaceAll(strings.ReplaceAll(string(body), "\r\n", "\n"), "\r", "\n")
+	events := []string{}
+	blocks := strings.Split(text, "\n\n")
+	for _, block := range blocks[:len(blocks)-1] {
+		data := []string{}
+		for _, line := range strings.Split(block, "\n") {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "data:") {
+				data = append(data, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
+			}
+		}
+		if len(data) > 0 {
+			events = append(events, strings.Join(data, "\n"))
+		}
+	}
+	return events
+}
+
+func customResponseStatus(value map[string]any) string {
+	switch strings.ToLower(strings.TrimSpace(str(value["type"]))) {
+	case "response.completed":
+		return "completed"
+	case "response.incomplete":
+		return "incomplete"
+	case "response.failed", "error":
+		return "failed"
+	}
+	if nested, ok := value["response"].(map[string]any); ok {
+		if status := customResponseStatus(nested); status != "" {
+			return status
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(str(value["status"]))) {
+	case "completed":
+		return "completed"
+	case "incomplete":
+		return "incomplete"
+	case "failed":
+		return "failed"
+	}
+	return ""
+}
+
+func customChatStreamFinished(value map[string]any) bool {
+	choices, ok := value["choices"].([]any)
+	if !ok {
+		return false
+	}
+	for _, item := range choices {
+		choice, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if finish, exists := choice["finish_reason"]; exists && finish != nil && str(finish) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func customResponseStatusFromBody(body []byte, stream bool) string {
+	events := []string{string(body)}
+	if stream {
+		events = customSSEDataEvents(body)
+	}
+	status := ""
+	for _, data := range events {
+		if data == "[DONE]" {
+			status = "completed"
+			continue
+		}
+		var value map[string]any
+		if json.Unmarshal([]byte(data), &value) != nil {
+			continue
+		}
+		if value["error"] != nil || customResponseStatus(value) == "failed" {
+			return "failed"
+		}
+		if next := customResponseStatus(value); next != "" {
+			status = next
+		} else if customChatStreamFinished(value) {
+			status = "completed"
+		}
+	}
+	if status == "" && stream {
+		status = "incomplete"
+	}
+	return status
 }
 
 // plainPolicyFields reports whether a request body names its model and stream
@@ -481,12 +600,13 @@ func plainPolicyFields(body []byte, extraFields ...string) bool {
 
 // customProvider serves an authorized client request. authorizeProvider has
 // already narrowed conn.CustomAccounts to the account it picked.
-func (a *App) customProvider(c *gin.Context, conn Connection, grant Grant, keyID, model, path string, body []byte) {
+func (a *App) customProvider(c *gin.Context, conn Connection, grant Grant, keyID, model, path string, body []byte, requestID string) {
 	account := conn.CustomAccounts[0]
+	defer a.releaseRouteProbe(conn.ID, account.ID, model)
 	started := time.Now()
-	entry := RequestLog{ID: token()[:24], At: now(), ConnectionID: conn.ID, KeyID: keyID, Model: model, Provider: conn.Provider, Transport: "HTTP"}
+	entry := RequestLog{ID: requestID, At: now(), ConnectionID: conn.ID, KeyID: keyID, Model: model, Provider: conn.Provider, Transport: "HTTP"}
 	defer func() {
-		entry.Status, entry.DurationMs = cmp.Or(entry.Status, c.Writer.Status()), time.Since(started).Milliseconds()
+		entry.Status, entry.DurationMs = c.Writer.Status(), time.Since(started).Milliseconds()
 		a.logRequest(entry)
 	}()
 	if path == "/v1/models" {
@@ -496,8 +616,8 @@ func (a *App) customProvider(c *gin.Context, conn Connection, grant Grant, keyID
 				data = append(data, gin.H{"id": id, "object": "model"})
 			}
 		}
-		c.JSON(200, gin.H{"object": "list", "data": data})
 		entry.Tokens, entry.Cost = modelDiscoveryUsage()
+		c.JSON(200, gin.H{"object": "list", "data": data})
 		return
 	}
 	if (path == "/v1/responses") != (conn.WireAPI == customWireResponses) {
@@ -516,9 +636,19 @@ func (a *App) customProvider(c *gin.Context, conn Connection, grant Grant, keyID
 		fail(c, 400, "This connection does not support non-streaming responses.")
 		return
 	}
+	if c.Request.Method == http.MethodPost {
+		boundedBody, err := reserveTurnBudget(a.store, keyID, requestID, conn.Provider, model, path, body, conn.ID)
+		if err != nil {
+			releaseKeyRequestSlot(a.store, keyID)
+			failKeyBudget(c, err)
+			return
+		}
+		body = boundedBody
+	}
 	// No overall timeout: a long stream ends when the client or upstream does.
 	request, err := http.NewRequestWithContext(c.Request.Context(), "POST", conn.BaseURL+strings.TrimPrefix(path, "/v1"), bytes.NewReader(body))
 	if err != nil {
+		cancelKeyBudget(a.store, requestID)
 		fail(c, 502, "Custom provider URL is invalid.")
 		return
 	}
@@ -529,13 +659,33 @@ func (a *App) customProvider(c *gin.Context, conn Connection, grant Grant, keyID
 	}
 	// Only a request sent upstream is attributed to a key, even if sending fails.
 	entry.AccountID, entry.AccountName, entry.Plan = account.ID, account.Name, "Upstream key"
-	response, err := customHTTP.Do(request)
+	client, err := customClient(conn, account)
 	if err != nil {
+		cancelKeyBudget(a.store, requestID)
+		entry.ErrorCode = "custom_proxy_transport"
+		fail(c, 502, "Could not configure the upstream proxy.")
+		return
+	}
+	if client != customHTTP {
+		defer client.CloseIdleConnections()
+	}
+	var connected atomic.Bool
+	request = request.WithContext(httptrace.WithClientTrace(request.Context(), &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}))
+	response, err := client.Do(request)
+	if err != nil {
+		if !connected.Load() {
+			cancelKeyBudget(a.store, requestID)
+		}
+		if c.Request.Context().Err() == nil {
+			a.noteRouteResult(conn.ID, account.ID, model, 502, "")
+		}
 		entry.ErrorCode = "custom_upstream_transport"
+		entry.ResponseStatus = "failed"
 		fail(c, 502, "Custom provider request failed.")
 		return
 	}
 	defer response.Body.Close()
+	a.noteRouteResult(conn.ID, account.ID, model, response.StatusCode, response.Header.Get("Retry-After"))
 	for key, values := range response.Header {
 		switch key {
 		case "Content-Length", "Transfer-Encoding", "Connection", "Set-Cookie":
@@ -551,39 +701,45 @@ func (a *App) customProvider(c *gin.Context, conn Connection, grant Grant, keyID
 	var captured bytes.Buffer
 	var readErr error
 	chunk := make([]byte, 32<<10)
-	for readErr == nil {
-		var n int
-		n, readErr = response.Body.Read(chunk)
+	for {
+		n, err := response.Body.Read(chunk)
 		if n > 0 {
 			captured.Write(chunk[:n])
 			_, _ = c.Writer.Write(chunk[:n])
 			c.Writer.Flush()
 		}
-	}
-	responseModel, tier, tokens, end := readCustomUsage(captured.Bytes(), b.Stream)
-	// The client already has its 200 when a response fails after it, but the
-	// log records the failure, as it does for the SDK's providers.
-	switch {
-	case response.StatusCode >= 400:
-		entry.ErrorCode = "custom_upstream_error"
-	case end == "failed":
-		entry.Status, entry.ErrorCode = 502, "custom_upstream_error"
-	// A stream has ended once its last event arrives, and a client may hang up
-	// before the upstream closes it. A JSON body has ended only at EOF.
-	case end != "done" || !b.Stream && readErr != io.EOF:
-		entry.Status, entry.ErrorCode = 502, "custom_upstream_interrupted"
-		if c.Request.Context().Err() != nil {
-			// The client left before the response ended.
-			entry.Status, entry.ErrorCode = 499, "client_closed_request"
+		if err != nil {
+			readErr = err
+			break
 		}
 	}
+	responseModel, tier, tokens := readCustomUsage(captured.Bytes(), b.Stream)
+	entry.ResponseStatus = customResponseStatusFromBody(captured.Bytes(), b.Stream)
+	if entry.ResponseStatus == "" {
+		if response.StatusCode >= 400 {
+			entry.ResponseStatus = "failed"
+		} else if !b.Stream {
+			entry.ResponseStatus = "completed"
+		}
+	}
+	if readErr != nil && readErr != io.EOF && entry.ResponseStatus == "completed" {
+		entry.ResponseStatus = "incomplete"
+	}
+	if response.StatusCode >= 400 {
+		entry.ErrorCode = "custom_upstream_error"
+	} else if entry.ResponseStatus == "incomplete" {
+		entry.ErrorCode = "custom_upstream_incomplete"
+	} else if entry.ResponseStatus == "failed" {
+		entry.ErrorCode = "custom_upstream_failed"
+	}
 	if tokens != nil {
-		cost := estimateCost(conn.Provider, cmp.Or(responseModel, model), tier, *tokens, entry.At)
+		cost := estimateCostAt(conn.Provider, cmp.Or(responseModel, model), tier, *tokens, entry.At)
 		entry.Tokens, entry.Cost = tokens, &cost
 	} else if response.StatusCode < 300 {
 		// Chat Completions streams report usage only when the client asks for
 		// it. Count the request as unpriced rather than leave it out of the
 		// totals. No model is set, so a restart cannot price it at zero.
-		entry.Tokens, entry.Cost = &Tokens{}, &Cost{Note: missingUsageNote}
+		entry.Tokens, entry.Cost = &Tokens{}, &Cost{Note: "The upstream reported no token usage"}
+		entry.UsageMissing = true
 	}
 }

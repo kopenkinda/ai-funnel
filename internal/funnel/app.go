@@ -17,6 +17,10 @@ import (
 )
 
 func fail(c *gin.Context, status int, message string) {
+	if status == 429 && message == dailyKeyLimitMessage {
+		failDailyKeyLimit(c)
+		return
+	}
 	typ := "invalid_request_error"
 	if status == 401 {
 		typ = "authentication_error"
@@ -30,7 +34,7 @@ func fail(c *gin.Context, status int, message string) {
 	if status >= 500 {
 		typ = "api_error"
 	}
-	body := gin.H{"error": gin.H{"type": typ, "message": message}}
+	body := gin.H{"error": gin.H{"type": typ, "code": nil, "param": nil, "message": message}}
 	if strings.Contains(c.Request.URL.Path, "/claude/") || strings.Contains(c.Request.URL.Path, "/anthropic/") {
 		body["type"] = "error"
 	}
@@ -357,6 +361,14 @@ func (a *App) dashboard(c *gin.Context) {
 			fail(c, 404, "Connection not found.")
 			return
 		}
+		if len(parts) == 3 && parts[2] == "usage" && m == "GET" {
+			a.connectionUsage(c, conn.ID)
+			return
+		}
+		if len(parts) == 3 && parts[2] == "routing" && m == "PATCH" {
+			a.connectorRouting(c, conn.ID)
+			return
+		}
 		if conn.isCustom() && a.customRoute(c, conn, parts[2:], m) {
 			return
 		}
@@ -499,6 +511,14 @@ func (a *App) dashboard(c *gin.Context) {
 		a.keyUsage(c, parts[1])
 		return
 	}
+	if len(parts) == 3 && parts[0] == "keys" && parts[2] == "budgets" && m == "GET" {
+		a.keyBudgetState(c, parts[1])
+		return
+	}
+	if len(parts) == 5 && parts[0] == "keys" && parts[2] == "budgets" && parts[4] == "settle" && m == "POST" {
+		a.settleBudget(c, parts[1], parts[3])
+		return
+	}
 	if len(parts) == 2 && parts[0] == "keys" {
 		if m == "PATCH" {
 			a.updateKey(c, parts[1])
@@ -546,11 +566,19 @@ func (a *App) state(c *gin.Context) {
 	}) {
 		conns = append(conns, a.publicConnection(v))
 	}
-	keys := []Key{}
+	type dashboardKey struct {
+		Key
+		Quotas []keyQuota `json:"quotas,omitempty"`
+	}
+	keys := []dashboardKey{}
+	at := now().UTC()
 	for _, k := range d.Keys {
-		k = k.public()
-		k.RequestsToday = d.Usage[usageID(k.ID)]
-		keys = append(keys, k)
+		entry := dashboardKey{Key: k.public()}
+		entry.RequestsToday = d.Usage[usageID(k.ID)]
+		if k.hasBudget() || k.DailyLimit != nil {
+			entry.Quotas = keyQuotas(d, k, at)
+		}
+		keys = append(keys, entry)
 	}
 	sort.Slice(keys, func(i, j int) bool { return keys[i].CreatedAt.Before(keys[j].CreatedAt) })
 	logs := d.Requests
@@ -561,5 +589,5 @@ func (a *App) state(c *gin.Context) {
 	for i, v := range logs {
 		reverse[len(logs)-1-i] = v
 	}
-	c.JSON(200, gin.H{"connections": conns, "keys": keys, "requests": reverse, "publicUrl": a.publicURL, "daily": d.Daily, "hourly": d.Hourly, "keyUsage": d.KeyUsage, "accountUsage": d.AccountUsage, "trackingAt": d.TrackingAt, "pricing": gin.H{"asOf": pricingAsOf, "openai": openAIPrices, "claude": claudePrices}, "settings": gin.H{"autoUseResets": d.Settings.AutoUseResets, "hasHubKey": d.Settings.HubTokenHash != "", "routing": gin.H{"codex": d.Settings.routing("codex"), "claude": d.Settings.routing("claude")}}})
+	c.JSON(200, gin.H{"connections": conns, "keys": keys, "requests": reverse, "publicUrl": a.publicURL, "daily": d.Daily, "hourly": d.Hourly, "keyUsage": d.KeyUsage, "accountUsage": d.AccountUsage, "trackingAt": d.TrackingAt, "pricing": gin.H{"asOf": pricingAsOf, "openai": openAIPrices, "claude": claudePrices, "openrouter": openRouterPricesURL}, "settings": gin.H{"autoUseResets": d.Settings.AutoUseResets, "hasHubKey": d.Settings.HubTokenHash != "", "routing": gin.H{"codex": d.Settings.routing("codex"), "claude": d.Settings.routing("claude")}}})
 }
