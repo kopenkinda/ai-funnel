@@ -295,13 +295,7 @@ export function CustomUsageOverview({
   return (
     <div className="flex min-w-0 flex-col gap-5">
       {connections.map((c) => (
-        <Card
-          key={c.id}
-          size="sm"
-          role="region"
-          aria-label={`${c.name} usage`}
-          className="min-w-0"
-        >
+        <Card key={c.id} size="sm" role="region" aria-label={`${c.name} usage`}>
           <CardHeader>
             <CardTitle>
               <span className="flex min-w-0 items-center gap-2">
@@ -319,18 +313,11 @@ export function CustomUsageOverview({
           </CardHeader>
           <CardContent className="min-w-0">
             <div className="min-w-0 overflow-hidden rounded-xl border">
-              <Table
-                aria-label={`${c.name} upstream keys`}
-                className="table-fixed"
-              >
+              <Table aria-label={`${c.name} upstream keys`}>
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="whitespace-normal wrap-anywhere">
-                      Upstream key
-                    </TableHead>
-                    <TableHead className="w-32 text-right whitespace-normal wrap-anywhere">
-                      Estimated cost
-                    </TableHead>
+                    <TableHead>Upstream key</TableHead>
+                    <TableHead className="text-right">Estimated cost</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -357,7 +344,7 @@ export function CustomUsageOverview({
                             </span>
                           </div>
                         </TableCell>
-                        <TableCell className="text-right whitespace-normal wrap-anywhere tabular-nums">
+                        <TableCell className="text-right text-balance whitespace-normal tabular-nums">
                           <div className="flex flex-col gap-1">
                             <span>{usageCostLabel(totals)}</span>
                             {unpriced > 0 && unpriced < requests && (

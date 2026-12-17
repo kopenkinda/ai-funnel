@@ -1773,6 +1773,8 @@ test("usage lists each custom provider and its upstream keys", async ({
         accountUsage: {
           "custom-remote": {
             primary: totals(3, 2500, 0.12),
+            // A cost this long has to wrap on a phone.
+            large: totals(48213, 912_400_000, 1234.56, 2345.67, 1203),
             // The unpriced request has a rough estimate of five cents.
             backup: {
               ...totals(2, 1000, 0.02, 0.03, 1),
@@ -1794,6 +1796,7 @@ test("usage lists each custom provider and its upstream keys", async ({
               account("primary", "Primary upstream key"),
               account("backup", "Backup key", "paused"),
               account("unused", "Unused key"),
+              account("large", "OpenRouter production key (team billing)"),
             ],
           },
           {
@@ -1809,10 +1812,11 @@ test("usage lists each custom provider and its upstream keys", async ({
       },
     }),
   );
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 320, height: 844 });
   await page.goto("/usage");
   // The same upstream key ID in two connections keeps separate totals.
   const remote = page.getByRole("region", { name: "Remote funnel usage" });
+  // The table fits its card instead of scrolling sideways.
   const container = remote.locator('[data-slot="table-container"]');
   await expect(container).toBeVisible();
   await expect
