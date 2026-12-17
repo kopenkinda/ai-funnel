@@ -329,7 +329,7 @@ export function CustomUsageOverview({
                     const unpriced = totals?.unpriced ?? 0;
                     return (
                       <TableRow key={account.id}>
-                        <TableCell className="w-full whitespace-normal wrap-anywhere">
+                        <TableCell className="whitespace-normal wrap-anywhere">
                           <div className="flex flex-col gap-1">
                             <span className="flex flex-wrap items-center gap-2">
                               <PrivateText>{account.name}</PrivateText>
@@ -344,7 +344,7 @@ export function CustomUsageOverview({
                             </span>
                           </div>
                         </TableCell>
-                        <TableCell className="text-right tabular-nums">
+                        <TableCell className="text-right text-balance whitespace-normal tabular-nums">
                           <div className="flex flex-col gap-1">
                             <span>{usageCostLabel(totals)}</span>
                             {unpriced > 0 && unpriced < requests && (
