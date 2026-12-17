@@ -1234,7 +1234,9 @@ test("usage accounting, hub settings and request filters", async ({ page }) => {
   await expect(auto).not.toBeChecked();
   await auto.check();
   await expect(auto).toBeChecked();
-  await expect(page.getByLabel("Hub URL")).toHaveValue(/127\.0\.0\.1:4319/);
+  await expect(page.getByLabel("Hub URL")).toHaveValue(
+    new RegExp(new URL(page.url()).host),
+  );
   await page
     .getByRole("button", { name: "Generate hub key", exact: true })
     .click();
