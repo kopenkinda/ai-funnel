@@ -8,12 +8,13 @@ import {
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { api } from "./api";
-import type { RequestLog, PublicConnection, PublicKey } from "./types";
+import type { Cost, RequestLog, PublicConnection, PublicKey } from "./types";
 import { providerNames, type Provider } from "./types";
 import { PrivateText, usePrivacy } from "./privacy";
 import { Dialog, ErrorMessage, ProviderIcon } from "./ui";
 import { PlanBadge } from "./accounts";
 import { compact, costLabel, money, TokenBreakdown } from "./metrics";
+import { requestCostForDisplay } from "./usage-data.ts";
 import {
   activityColumns,
   useHourCycle,
@@ -78,12 +79,20 @@ const speed = (r: RequestLog) =>
       ).toFixed(1)
     : "-";
 // One figure for the table; the full range lives in the details dialog.
-const costSummary = (r: RequestLog) =>
-  !r.cost?.priced
+const costSummary = (cost: Cost) =>
+  !cost.priced
     ? "Unpriced"
-    : r.cost.max - r.cost.min <= 0.00001
-      ? money(r.cost.min)
-      : `≈${money((r.cost.min + r.cost.max) / 2)}`;
+    : !cost.estimated && cost.max - cost.min <= 0.00001
+      ? money(cost.min)
+      : `≈${money((cost.min + cost.max) / 2)}`;
+const responseStatusLabel = (r: RequestLog) =>
+  r.responseStatus === "incomplete"
+    ? "Incomplete response"
+    : r.responseStatus === "failed"
+      ? "Failed response"
+      : r.responseStatus === "completed"
+        ? "Completed"
+        : "Unknown";
 const dayLabel = (at: string) => {
   const date = new Date(at);
   const today = new Date();
@@ -110,6 +119,9 @@ export function ActivityLog({
 }) {
   const hourCycle = useHourCycle();
   const columns = usePreferences((state) => state.columns);
+  const includeEstimatedUsage = usePreferences(
+    (state) => state.includeEstimatedUsage,
+  );
   const setColumns = usePreferences((state) => state.setColumns);
   const [params, setParams] = useSearchParams();
   const show = (column: ActivityColumn) => columns.includes(column);
@@ -395,8 +407,12 @@ export function ActivityLog({
           <TableBody>
             {result.items.map((r, index) => {
               const day = dayLabel(r.at);
-              const failed = r.status >= 400;
+              const failed =
+                r.status >= 400 ||
+                r.responseStatus === "incomplete" ||
+                r.responseStatus === "failed";
               const provider = providerOf(r);
+              const cost = requestCostForDisplay(r, includeEstimatedUsage);
               return (
                 <Fragment key={r.id}>
                   {(index === 0 ||
@@ -421,7 +437,18 @@ export function ActivityLog({
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-2">
-                        {provider && <ProviderIcon provider={provider} small />}
+                        {provider && (
+                          <ProviderIcon
+                            provider={provider}
+                            iconUrl={
+                              connections.find(
+                                (connection) =>
+                                  connection.id === r.connectionId,
+                              )?.iconUrl
+                            }
+                            small
+                          />
+                        )}
                         <p className="max-w-48 truncate">
                           <PrivateText>{accountName(r)}</PrivateText>
                         </p>
@@ -469,7 +496,14 @@ export function ActivityLog({
                     ) : (
                       <>
                         <TableCell className="text-right tabular-nums">
-                          <p>{r.tokens ? compact(r.tokens.total) : "-"}</p>
+                          <p>
+                            {r.tokens
+                              ? compact(r.tokens.total)
+                              : r.responseStatus === "incomplete" ||
+                                  r.responseStatus === "failed"
+                                ? responseStatusLabel(r)
+                                : "-"}
+                          </p>
                           {!!r.tokens?.cacheRead && (
                             <p className="text-xs text-muted-foreground">
                               {compact(r.tokens.cacheRead)} cached
@@ -488,9 +522,18 @@ export function ActivityLog({
                         )}
                         <TableCell
                           className="text-right tabular-nums"
-                          title={r.tokens ? costLabel(r.cost) : undefined}
+                          title={
+                            cost
+                              ? costLabel(cost)
+                              : "Excluded from confirmed usage"
+                          }
                         >
-                          {r.tokens ? costSummary(r) : "-"}
+                          {cost
+                            ? costSummary(cost)
+                            : r.responseStatus === "incomplete" ||
+                                r.responseStatus === "failed"
+                              ? "Unavailable"
+                              : "-"}
                         </TableCell>
                       </>
                     )}
@@ -653,6 +696,10 @@ function RequestDetails({
   onClose: () => void;
 }) {
   const hourCycle = useHourCycle();
+  const includeEstimatedUsage = usePreferences(
+    (state) => state.includeEstimatedUsage,
+  );
+  const cost = requestCostForDisplay(r, includeEstimatedUsage);
   const sections: [string, [string, ReactNode][]][] = [
     [
       "Request",
@@ -665,6 +712,7 @@ function RequestDetails({
             ? `${r.status}${r.errorCode ? ` ${r.errorCode}` : ""}`
             : `${r.status} OK`,
         ],
+        ["Response", responseStatusLabel(r)],
       ],
     ],
     [
@@ -694,7 +742,14 @@ function RequestDetails({
         ["Duration", duration(r.durationMs)],
         ["Time to first token", duration(r.ttftMs)],
         ["Output speed", speed(r) === "-" ? "-" : `${speed(r)} tok/s`],
-        ["Estimated API cost", r.tokens ? costLabel(r.cost) : "-"],
+        [
+          "API-equivalent cost",
+          cost
+            ? costLabel(cost)
+            : r.tokens
+              ? "Excluded from confirmed usage"
+              : "-",
+        ],
       ],
     ],
   ];

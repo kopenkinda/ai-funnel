@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -22,6 +23,24 @@ func env(key, fallback string) string {
 	}
 	return fallback
 }
+
+func checkExistingState(dir, admin string) error {
+	names := []string{"state.enc", "master.key"}
+	if admin == "" {
+		names = append(names, "admin-token")
+	}
+	for _, name := range names {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return fmt.Errorf("invalid existing state file: %s", name)
+		}
+	}
+	return nil
+}
+
 func main() {
 	if e := godotenv.Load(); e != nil && !os.IsNotExist(e) {
 		log.Fatal(e)
@@ -29,6 +48,17 @@ func main() {
 	dir, e := filepath.Abs(env("DATA_DIR", "data/embedded"))
 	if e != nil {
 		log.Fatal(e)
+	}
+	if setting := os.Getenv("REQUIRE_EXISTING_STATE"); setting != "" {
+		required, err := strconv.ParseBool(setting)
+		if err != nil {
+			log.Fatal("Invalid REQUIRE_EXISTING_STATE")
+		}
+		if required {
+			if err := checkExistingState(dir, os.Getenv("ADMIN_TOKEN")); err != nil {
+				log.Fatal(err)
+			}
+		}
 	}
 	if e = os.MkdirAll(dir, 0700); e != nil {
 		log.Fatal(e)
@@ -38,8 +68,11 @@ func main() {
 		log.Fatal(e)
 	}
 	defer lock.Close()
-	if e = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
+	if e = lockStateFile(lock); e != nil {
 		log.Fatal("Another service is using this data directory")
+	}
+	if e = funnel.LoadOpenRouterPrices(context.Background()); e != nil {
+		log.Printf("ai-funnel: Gemini prices not loaded from OpenRouter: %v", e)
 	}
 	store, e := funnel.NewStore(dir, os.Getenv("ADMIN_TOKEN"))
 	if e != nil {
@@ -75,6 +108,9 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if err := store.CloseDueBudgetEstimates(time.Now().UTC()); err != nil {
+					log.Printf("ai-funnel: could not save budget estimates: %v", err)
+				}
 				app.CheckExpiringResets(ctx)
 			}
 		}

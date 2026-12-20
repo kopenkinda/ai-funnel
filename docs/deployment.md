@@ -63,4 +63,4 @@ Preserve `state.enc`, `master.key`, and `admin-token` together. The master key i
 
 Read the dashboard key from `/app/data/admin-token` inside the running application container. Account imports and API keys persist in the encrypted volume. Keep client keys in the client environment or credential manager.
 
-After an update, verify `/healthz`, dashboard authentication, account inventory, and native client routing. Verify that port `4310` has no public listener and the other server services retain their previous health and port bindings. To roll back, redeploy a known-good Git revision using the same data volume; preserve a state backup before downgrading across schema changes.
+After an update, verify `/healthz`, dashboard authentication, account inventory, and native client routing. Verify that port `4310` has no public listener and the other server services retain their previous health and port bindings. Do not downgrade against migrated state. Follow the [cutover and recovery procedure](cutover.md) for rehearsals, cold backups and rollback.

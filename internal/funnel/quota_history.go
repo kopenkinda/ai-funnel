@@ -28,7 +28,8 @@ type QuotaSeries struct {
 // scope, such as "Fable 7d".
 type QuotaHistory struct {
 	QuotaSeries
-	Scopes []QuotaSeries `json:"scopes,omitempty"`
+	Scopes  []QuotaSeries `json:"scopes,omitempty"`
+	Shorter []QuotaSeries `json:"shorter,omitempty"`
 }
 
 // longestWindows returns the longest window with a known remaining percent for
@@ -58,6 +59,22 @@ func (d *diskState) recordQuota(id string, quotas []Quota, at time.Time) {
 	}
 	h := d.QuotaHistory[id]
 	h.QuotaSeries = h.record(all, at)
+	shorter := h.Shorter
+	h.Shorter = nil
+	for _, quota := range quotas {
+		scope, _, valid := quotaWindow(quota.Label)
+		if !valid || scope != "" || quota.Label == all.Label || quota.Remaining == nil {
+			continue
+		}
+		series := QuotaSeries{}
+		for _, previous := range shorter {
+			if previous.Label == quota.Label {
+				series = previous
+				break
+			}
+		}
+		h.Shorter = append(h.Shorter, series.record(quota, at))
+	}
 	scopes := h.Scopes
 	h.Scopes = nil
 	for scope, q := range windows {

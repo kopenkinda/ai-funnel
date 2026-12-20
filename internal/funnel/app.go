@@ -17,6 +17,10 @@ import (
 )
 
 func fail(c *gin.Context, status int, message string) {
+	if status == 429 && message == dailyKeyLimitMessage {
+		failDailyKeyLimit(c)
+		return
+	}
 	typ := "invalid_request_error"
 	if status == 401 {
 		typ = "authentication_error"
@@ -30,7 +34,7 @@ func fail(c *gin.Context, status int, message string) {
 	if status >= 500 {
 		typ = "api_error"
 	}
-	body := gin.H{"error": gin.H{"type": typ, "message": message}}
+	body := gin.H{"error": gin.H{"type": typ, "code": nil, "param": nil, "message": message}}
 	if strings.Contains(c.Request.URL.Path, "/claude/") || strings.Contains(c.Request.URL.Path, "/anthropic/") {
 		body["type"] = "error"
 	}
@@ -77,8 +81,7 @@ func session(r *http.Request) string {
 	return v.Value
 }
 func (a *App) authorized(r *http.Request) bool {
-	d := a.store.read()
-	return d.Sessions[digest(session(r))].After(now()) || subtle.ConstantTimeCompare([]byte(digest(bearer(r))), []byte(digest(a.store.Admin))) == 1
+	return a.store.validSession(session(r)) || subtle.ConstantTimeCompare([]byte(digest(bearer(r))), []byte(digest(a.store.Admin))) == 1
 }
 func (a *App) save(c *gin.Context, fn func(*diskState) error) bool {
 	if e := a.store.change(fn); e != nil {
@@ -114,8 +117,7 @@ func (a *App) dashboard(c *gin.Context) {
 		return
 	}
 	if p == "session" && m == "GET" {
-		d := a.store.read()
-		c.JSON(200, gin.H{"authenticated": d.Sessions[digest(session(c.Request))].After(now())})
+		c.JSON(200, gin.H{"authenticated": a.store.validSession(session(c.Request))})
 		return
 	}
 	if p == "session" && m == "POST" {
@@ -229,6 +231,14 @@ func (a *App) dashboard(c *gin.Context) {
 	}
 	if p == "quota-history" && m == "GET" {
 		c.JSON(200, a.store.read().QuotaHistory)
+		return
+	}
+	if p == "keys/recommendation" && m == "POST" {
+		a.recommendKeyBudget(c)
+		return
+	}
+	if p == "quota-widget" {
+		a.dashboardQuotaWidget(c)
 		return
 	}
 	if p == "state" && m == "GET" {
@@ -356,6 +366,35 @@ func (a *App) dashboard(c *gin.Context) {
 		if !ok {
 			fail(c, 404, "Connection not found.")
 			return
+		}
+		if len(parts) == 3 && parts[2] == "usage" && m == "GET" {
+			a.connectionUsage(c, conn.ID)
+			return
+		}
+		if len(parts) == 3 && parts[2] == "routing" && m == "PATCH" {
+			a.connectorRouting(c, conn.ID)
+			return
+		}
+		if len(parts) == 3 && parts[2] == "icon" && conn.isCustom() {
+			if m == "GET" {
+				if len(conn.IconData) == 0 {
+					c.Status(404)
+					return
+				}
+				c.Header("Cache-Control", "private, max-age=86400")
+				c.Header("X-Content-Type-Options", "nosniff")
+				c.Data(200, "image/png", conn.IconData)
+				return
+			}
+			if m == "POST" {
+				err := a.refreshConnectionIcon(conn.ID)
+				if err != nil {
+					fail(c, 502, "Could not find a suitable icon. The previous icon is kept.")
+					return
+				}
+				c.JSON(200, gin.H{"updated": true})
+				return
+			}
 		}
 		if conn.isCustom() && a.customRoute(c, conn, parts[2:], m) {
 			return
@@ -495,8 +534,24 @@ func (a *App) dashboard(c *gin.Context) {
 		a.keyHubToken(c, parts[1], m == "POST")
 		return
 	}
+	if len(parts) == 3 && parts[0] == "keys" && parts[2] == "widget-token" && (m == "POST" || m == "DELETE") {
+		a.keyWidgetToken(c, parts[1], m == "POST")
+		return
+	}
 	if len(parts) == 3 && parts[0] == "keys" && parts[2] == "usage" && m == "GET" {
 		a.keyUsage(c, parts[1])
+		return
+	}
+	if len(parts) == 4 && parts[0] == "keys" && parts[2] == "budgets" && parts[3] == "reset" && m == "POST" {
+		a.resetKeyBudgets(c, parts[1])
+		return
+	}
+	if len(parts) == 3 && parts[0] == "keys" && parts[2] == "budgets" && m == "GET" {
+		a.keyBudgetState(c, parts[1])
+		return
+	}
+	if len(parts) == 5 && parts[0] == "keys" && parts[2] == "budgets" && parts[4] == "settle" && m == "POST" {
+		a.settleBudget(c, parts[1], parts[3])
 		return
 	}
 	if len(parts) == 2 && parts[0] == "keys" {
@@ -538,28 +593,37 @@ func (a *App) managementResponse(c *gin.Context, status int, b []byte) {
 	c.Data(status, "application/json", b)
 }
 func (a *App) state(c *gin.Context) {
-	d := a.store.read()
+	d, quotas, paces, err := a.store.dashboardSnapshot()
+	if err != nil {
+		fail(c, 500, "Could not load dashboard data.")
+		return
+	}
 	// Custom connections share a provider, so creation time keeps their order stable.
 	conns := []any{}
 	for _, v := range slices.SortedFunc(maps.Values(d.Connections), func(x, y Connection) int {
 		return cmp.Or(cmp.Compare(x.Provider, y.Provider), x.CreatedAt.Compare(y.CreatedAt), cmp.Compare(x.ID, y.ID))
 	}) {
-		conns = append(conns, a.publicConnection(v))
+		if c.Request.Context().Err() != nil {
+			return
+		}
+		conns = append(conns, a.publicConnectionFrom(c.Request.Context(), v, d))
 	}
-	keys := []Key{}
+	type dashboardKey struct {
+		Key
+		Quotas    []keyQuota              `json:"quotas,omitempty"`
+		QuotaPace map[string]quotaKeyPace `json:"quotaPace,omitempty"`
+	}
+	keys := []dashboardKey{}
 	for _, k := range d.Keys {
-		k = k.public()
-		k.RequestsToday = d.Usage[usageID(k.ID)]
-		keys = append(keys, k)
+		entry := dashboardKey{Key: k.public(), QuotaPace: paces[k.ID], Quotas: quotas[k.ID]}
+		entry.RequestsToday = d.Usage[usageID(k.ID)]
+		keys = append(keys, entry)
 	}
 	sort.Slice(keys, func(i, j int) bool { return keys[i].CreatedAt.Before(keys[j].CreatedAt) })
 	logs := d.Requests
-	if len(logs) > 100 {
-		logs = logs[len(logs)-100:]
-	}
 	reverse := make([]RequestLog, len(logs))
 	for i, v := range logs {
 		reverse[len(logs)-1-i] = v
 	}
-	c.JSON(200, gin.H{"connections": conns, "keys": keys, "requests": reverse, "publicUrl": a.publicURL, "daily": d.Daily, "hourly": d.Hourly, "keyUsage": d.KeyUsage, "accountUsage": d.AccountUsage, "trackingAt": d.TrackingAt, "pricing": gin.H{"asOf": pricingAsOf, "openai": openAIPrices, "claude": claudePrices}, "settings": gin.H{"autoUseResets": d.Settings.AutoUseResets, "hasHubKey": d.Settings.HubTokenHash != "", "routing": gin.H{"codex": d.Settings.routing("codex"), "claude": d.Settings.routing("claude")}}})
+	c.JSON(200, gin.H{"connections": conns, "keys": keys, "requests": reverse, "publicUrl": a.publicURL, "daily": d.Daily, "hourly": d.Hourly, "keyUsage": d.KeyUsage, "accountUsage": d.AccountUsage, "trackingAt": d.TrackingAt, "pricing": gin.H{"asOf": pricingAsOf, "openai": openAIPrices, "claude": claudePrices, "openrouter": openRouterPricesURL}, "settings": gin.H{"autoUseResets": d.Settings.AutoUseResets, "hasHubKey": d.Settings.HubTokenHash != "", "routing": gin.H{"codex": d.Settings.routing("codex"), "claude": d.Settings.routing("claude")}}})
 }
