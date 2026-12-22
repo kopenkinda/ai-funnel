@@ -126,7 +126,9 @@ func TestManualAccountResets(t *testing.T) {
 					t.Fatal(err)
 				}
 				m := core.NewManager(s, nil, nil)
-				if _, err := m.Register(context.Background(), &core.Auth{ID: id, Provider: provider, Unavailable: true}); err != nil {
+				// The SDK clears a cooldown on reset only when it is a quota cooldown.
+				if _, err := m.Register(context.Background(), &core.Auth{ID: id, Provider: provider, Unavailable: true,
+					Quota: core.QuotaState{Exceeded: true, NextRecoverAt: now().Add(time.Hour)}}); err != nil {
 					t.Fatal(err)
 				}
 				expiry := now().Add(time.Hour)

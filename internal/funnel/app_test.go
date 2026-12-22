@@ -23,6 +23,18 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
 
+// TestMain blocks the SDK's remote model catalog fetch with a dead HTTPS proxy.
+// The SDK fetches the catalog when the service starts. One that arrives
+// mid-test makes the SDK put its own provider executors back in place of the
+// controlled ones, and the next request then carries a fixture token to the
+// real provider. Requests to loopback stubs are never proxied.
+func TestMain(m *testing.M) {
+	os.Setenv("HTTPS_PROXY", "http://127.0.0.1:0")
+	os.Unsetenv("NO_PROXY")
+	os.Unsetenv("no_proxy")
+	os.Exit(m.Run())
+}
+
 type loginTokens struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
