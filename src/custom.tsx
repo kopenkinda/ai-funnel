@@ -1,6 +1,11 @@
 // Custom connections: OpenAI-compatible upstreams called with upstream keys,
 // the credentials each service issued. "API key" always means a client key.
-import { useState, type ComponentProps, type FormEvent } from "react";
+import {
+  useEffect,
+  useState,
+  type ComponentProps,
+  type FormEvent,
+} from "react";
 import { HugeiconsIcon as Icon } from "@hugeicons/react";
 import {
   Add01Icon,
@@ -11,10 +16,11 @@ import {
   PlayIcon,
   Refresh01Icon,
 } from "@hugeicons/core-free-icons";
-import type { AccountUsage, PublicConnection } from "./types.ts";
+import type { AccountUsage, DailyUsage, PublicConnection } from "./types.ts";
 import { api } from "./api.ts";
-import { compact, usageCostLabel, withEstimates } from "./metrics.tsx";
-import { useEstimates } from "./preferences.ts";
+import { compact, usageCostLabel, UsageMetrics } from "./metrics.tsx";
+import { usePreferences } from "./preferences.ts";
+import { usageForDisplay } from "./usage-data.ts";
 import { Dialog, ErrorMessage, ProviderIcon } from "./ui.tsx";
 import { PrivateText } from "./privacy.tsx";
 import { cn } from "@/lib/utils";
@@ -116,6 +122,7 @@ export function customSnippets(c: PublicConnection, base: string) {
     `name = ${JSON.stringify(c.name)}`,
     `base_url = "${base}"`,
     'wire_api = "responses"',
+    `usage_url = "${base}/usage/me"`,
     'env_key = "AI_FUNNEL_KEY"',
     "requires_openai_auth = false",
     `supports_websockets = ${!!c.supportsWebSockets}`,
@@ -178,7 +185,7 @@ export function CustomConnections({
                   className={cn("min-w-0", !c.enabled && "opacity-50")}
                 >
                   <span className="flex items-center gap-3">
-                    <ProviderIcon provider="custom" />
+                    <ProviderIcon provider="custom" iconUrl={c.iconUrl} />
                     <span className="min-w-0 wrap-anywhere">
                       <PrivateText>{c.name}</PrivateText>
                     </span>
@@ -291,11 +298,13 @@ export function CustomUsageOverview({
   connections: PublicConnection[];
   usage?: AccountUsage;
 }) {
-  const estimates = useEstimates();
+  const includeEstimatedUsage = usePreferences(
+    (state) => state.includeEstimatedUsage,
+  );
   return (
     <div className="flex min-w-0 flex-col gap-5">
       {connections.map((c) => (
-        <Card key={c.id} size="sm" role="region" aria-label={`${c.name} usage`}>
+        <Card key={c.id} size="sm" role="region" aria-label={`${c.name} usage`} className="min-w-0">
           <CardHeader>
             <CardTitle>
               <span className="flex min-w-0 items-center gap-2">
@@ -313,29 +322,33 @@ export function CustomUsageOverview({
           </CardHeader>
           <CardContent className="min-w-0">
             <div className="min-w-0 overflow-hidden rounded-xl border">
-              <Table aria-label={`${c.name} upstream keys`}>
+              <Table
+                aria-label={`${c.name} upstream keys`}
+                className="table-fixed"
+              >
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Upstream key</TableHead>
-                    <TableHead className="text-right">Estimated cost</TableHead>
+                    <TableHead className="whitespace-normal wrap-anywhere">Upstream key</TableHead>
+                    <TableHead className="w-32 text-right whitespace-normal wrap-anywhere">
+                      API-equivalent cost
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {c.accounts.map((account) => {
-                    const reported = usage?.[c.id]?.[account.id];
-                    const totals =
-                      reported && withEstimates(reported, estimates);
+                    const totals = usageForDisplay(usage?.[c.id]?.[account.id], includeEstimatedUsage);
                     const requests = totals?.requests ?? 0;
-                    const unpriced = totals?.unpriced ?? 0;
                     return (
                       <TableRow key={account.id}>
                         <TableCell className="whitespace-normal wrap-anywhere">
                           <div className="flex flex-col gap-1">
                             <span className="flex flex-wrap items-center gap-2">
                               <PrivateText>{account.name}</PrivateText>
-                              {account.status !== "active" && (
-                                <Badge variant="secondary">Paused</Badge>
-                              )}
+                              <Badge variant="secondary">
+                                {c.enabled && account.status === "active"
+                                  ? "Active"
+                                  : "Paused"}
+                              </Badge>
                             </span>
                             <span className="text-xs text-muted-foreground tabular-nums">
                               {compact(requests)}{" "}
@@ -344,12 +357,12 @@ export function CustomUsageOverview({
                             </span>
                           </div>
                         </TableCell>
-                        <TableCell className="text-right text-balance whitespace-normal tabular-nums">
+                        <TableCell className="text-right whitespace-normal wrap-anywhere tabular-nums">
                           <div className="flex flex-col gap-1">
                             <span>{usageCostLabel(totals)}</span>
-                            {unpriced > 0 && unpriced < requests && (
+                            {!!totals?.unpriced && (
                               <span className="text-xs text-muted-foreground">
-                                {unpriced} unpriced
+                                {totals.unpriced} unpriced
                               </span>
                             )}
                           </div>
@@ -362,7 +375,9 @@ export function CustomUsageOverview({
             </div>
           </CardContent>
           <CardFooter className="text-xs text-muted-foreground">
-            All time · API price estimates in USD
+            All time ·{" "}
+            {includeEstimatedUsage ? "Including incomplete usage" : "Reported usage only"}{" "}
+            · API-equivalent USD
           </CardFooter>
         </Card>
       ))}
@@ -381,6 +396,9 @@ function CustomConnectionForm({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [clearProxy, setClearProxy] = useState(false);
+  const [iconBusy, setIconBusy] = useState(false);
+  const [refreshedIconUrl, setRefreshedIconUrl] = useState<string>();
   const [wireApi, setWireApi] = useState(c?.wireApi ?? "responses");
   const [streaming, setStreaming] = useState(c?.supportsStreaming ?? true);
   const [nonStreaming, setNonStreaming] = useState(
@@ -401,6 +419,7 @@ function CustomConnectionForm({
         c ? "PATCH" : "POST",
         {
           ...text,
+          clearProxy,
           ...(c ? {} : { provider: "custom" }),
           wireApi,
           supportsStreaming: streaming,
@@ -451,18 +470,37 @@ function CustomConnectionForm({
             },
             "The URL its clients normally use, usually ending in /v1.",
           )}
-          {!c &&
-            input(
-              "apiKey",
-              "Upstream key",
-              { type: "password", required: true, autoComplete: "off" },
-              "Kept in the encrypted store and never shown again. Add more keys later under Manage.",
-            )}
           {input(
             "name",
             "Name",
             { defaultValue: c?.name, maxLength: 80 },
             c ? undefined : "Optional. Defaults to the host name.",
+          )}
+          {c && (
+            <Field>
+              <FieldLabel>Connection icon</FieldLabel>
+              <div className="flex items-center gap-3">
+                <ProviderIcon provider="custom" iconUrl={refreshedIconUrl ?? c.iconUrl} />
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={iconBusy || busy}
+                  onClick={() => {
+                    setIconBusy(true);
+                    setError("");
+                    void api(`/connections/${c.id}/icon`, "POST")
+                      .then(() => {
+                        setRefreshedIconUrl(`/api/connections/${c.id}/icon?refresh=${crypto.randomUUID()}`);
+                      })
+                      .then(onSaved)
+                      .catch((error: Error) => setError(error.message))
+                      .finally(() => setIconBusy(false));
+                  }}
+                >
+                  {iconBusy && <Spinner />}Refresh icon
+                </Button>
+              </div>
+            </Field>
           )}
           <Collapsible className="group/advanced flex flex-col gap-6">
             <CollapsibleTrigger className="-mx-2 flex items-center gap-2 self-start rounded-xl px-2 py-1 text-sm outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring">
@@ -476,6 +514,32 @@ function CustomConnectionForm({
             {/* Kept mounted so closed fields are still submitted. */}
             <CollapsibleContent keepMounted className="data-closed:hidden">
               <FieldGroup>
+                {input(
+                  "proxyUrl",
+                  "SOCKS5 proxy",
+                  {
+                    type: "password",
+                    autoComplete: "off",
+                    placeholder:
+                      c?.proxyAddress || "socks5h://user:password@host:port",
+                    disabled: busy || clearProxy,
+                  },
+                  c?.proxyAddress
+                    ? `Configured at ${c.proxyAddress}. Leave empty to keep it.`
+                    : "Optional. Used by accounts without their own proxy.",
+                )}
+                {c?.proxyAddress && (
+                  <Field orientation="horizontal">
+                    <Checkbox
+                      id="clear-connection-proxy"
+                      checked={clearProxy}
+                      onCheckedChange={(value) => setClearProxy(!!value)}
+                    />
+                    <FieldLabel htmlFor="clear-connection-proxy">
+                      Remove saved proxy
+                    </FieldLabel>
+                  </Field>
+                )}
                 <Field>
                   <FieldLabel htmlFor="custom-wire-api">API</FieldLabel>
                   <Select
@@ -540,8 +604,9 @@ function CustomConnectionForm({
                     </FieldLabel>
                   </div>
                   <FieldDescription>
-                    Turn on if the service accepts Responses over WebSocket.
-                    Needs streaming.
+                    Enable when the upstream supports Responses over WebSocket.
+                    Requires streaming. Existing connections stay on HTTP/SSE
+                    until enabled.
                   </FieldDescription>
                 </Field>
                 <Field>
@@ -551,7 +616,7 @@ function CustomConnectionForm({
                     name="models"
                     defaultValue={c?.models.join("\n")}
                     disabled={busy}
-                    className="max-h-40 overflow-y-auto font-mono"
+        className="funnel-scrollbar max-h-40 overflow-y-auto font-mono"
                   />
                   <FieldDescription>
                     One model ID per line. Leave empty to read the list from the
@@ -628,6 +693,10 @@ export function CustomAccountsPanel({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [editing, setEditing] = useState<
+    PublicConnection["accounts"][number] | null
+  >(null);
+  const [clearAccountProxy, setClearAccountProxy] = useState(false);
   async function run(task: () => Promise<unknown>) {
     setBusy(true);
     setError("");
@@ -659,6 +728,17 @@ export function CustomAccountsPanel({
               <PrivateText>{account.name}</PrivateText>
             </p>
             <div className="flex items-center gap-1">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  setClearAccountProxy(false);
+                  setEditing(account);
+                }}
+              >
+                Edit key
+              </Button>
               {account.status !== "active" && (
                 <Badge variant="secondary">Paused</Badge>
               )}
@@ -683,7 +763,7 @@ export function CustomAccountsPanel({
                 variant="ghost"
                 size="icon-sm"
                 aria-label={`Remove ${account.name}`}
-                disabled={busy || c.accounts.length === 1}
+                disabled={busy}
                 onClick={() => void run(() => api(path(account.id), "DELETE"))}
               >
                 <Icon icon={Delete02Icon} />
@@ -729,6 +809,17 @@ export function CustomAccountsPanel({
               disabled={busy}
             />
           </Field>
+          <Field>
+            <FieldLabel htmlFor="custom-account-proxy">SOCKS5 proxy</FieldLabel>
+            <Input
+              id="custom-account-proxy"
+              name="proxyUrl"
+              type="password"
+              autoComplete="off"
+              placeholder="Inherit connection proxy"
+              disabled={busy}
+            />
+          </Field>
         </FieldGroup>
         <FieldDescription>
           Requests rotate through the active keys. A client key can be limited
@@ -744,7 +835,142 @@ export function CustomAccountsPanel({
           Add upstream key
         </Button>
       </form>
+      {editing && (
+        <Dialog title={`Edit ${editing.name}`} onClose={() => setEditing(null)}>
+          <form
+            className="flex flex-col gap-5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const fields = Object.fromEntries(
+                new FormData(event.currentTarget),
+              );
+              void run(async () => {
+                await api(path(editing.id), "PATCH", {
+                  ...fields,
+                  clearProxy: clearAccountProxy,
+                });
+                setEditing(null);
+              });
+            }}
+          >
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="edit-upstream-name">Name</FieldLabel>
+                <Input
+                  id="edit-upstream-name"
+                  name="name"
+                  defaultValue={editing.name}
+                  maxLength={80}
+                  required
+                  disabled={busy}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="edit-upstream-key">
+                  Replace upstream key
+                </FieldLabel>
+                <Input
+                  id="edit-upstream-key"
+                  name="apiKey"
+                  type="password"
+                  autoComplete="off"
+                  disabled={busy}
+                />
+                <FieldDescription>
+                  Leave empty to keep the saved key.
+                </FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="edit-upstream-proxy">
+                  SOCKS5 proxy
+                </FieldLabel>
+                <Input
+                  id="edit-upstream-proxy"
+                  name="proxyUrl"
+                  type="password"
+                  autoComplete="off"
+                  disabled={busy || clearAccountProxy}
+                  placeholder={
+                    editing.proxyAddress || "Inherit connection proxy"
+                  }
+                />
+                <FieldDescription>
+                  {editing.proxyAddress
+                    ? `Configured at ${editing.proxyAddress}. Leave empty to keep it.`
+                    : "Empty inherits the connection proxy."}
+                </FieldDescription>
+              </Field>
+              {editing.proxyAddress && (
+                <Field orientation="horizontal">
+                  <Checkbox
+                    id="clear-account-proxy"
+                    checked={clearAccountProxy}
+                    onCheckedChange={(value) => setClearAccountProxy(!!value)}
+                  />
+                  <FieldLabel htmlFor="clear-account-proxy">
+                    Use connection proxy
+                  </FieldLabel>
+                </Field>
+              )}
+            </FieldGroup>
+            <DialogFooter>
+              <Button type="submit" disabled={busy}>
+                {busy && <Spinner />}Save
+              </Button>
+            </DialogFooter>
+          </form>
+        </Dialog>
+      )}
       {error && <ErrorMessage>{error}</ErrorMessage>}
+    </div>
+  );
+}
+
+export function ConnectionUsage({
+  connection,
+}: {
+  connection: PublicConnection;
+}) {
+  const [usage, setUsage] = useState<{
+    daily: Record<string, DailyUsage>;
+    hourly: Record<string, DailyUsage>;
+    trackingAt?: string;
+  }>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let current = true;
+    api<NonNullable<typeof usage>>(`/connections/${connection.id}/usage`)
+      .then((value) => {
+        if (current) {
+          setUsage(value);
+          setError("");
+        }
+      })
+      .catch((error: Error) => {
+        if (current) setError(error.message);
+      });
+    return () => {
+      current = false;
+    };
+  }, [connection]);
+  if (error) return <ErrorMessage>{error}</ErrorMessage>;
+  return (
+    <div className="flex flex-col gap-3">
+      <UsageMetrics
+        daily={usage?.daily}
+        hourly={usage?.hourly}
+        connections={[connection]}
+        resets={false}
+      />
+      {usage?.trackingAt && !usage.trackingAt.startsWith("0001-") && (
+        <p className="text-xs text-muted-foreground">
+          Recorded since{" "}
+          {new Date(usage.trackingAt).toLocaleDateString(undefined, {
+            timeZone: "UTC",
+          })}{" "}
+          (UTC)
+        </p>
+      )}
     </div>
   );
 }

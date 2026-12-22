@@ -1,4 +1,12 @@
-import { useEffect, useState, type FormEvent } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { Link, Navigate, useRoutes } from "react-router";
 import { HugeiconsIcon as Icon } from "@hugeicons/react";
 import {
@@ -126,8 +134,27 @@ function cardStatus(c: PublicConnection) {
   return null;
 }
 
+const KeyWidget = lazy(() => import("./widget.tsx"));
+const ProviderQuotaWidget = lazy(() => import("./quota-widget.tsx"));
+
 export function App() {
   return useRoutes([
+    ...["/widget/quota", "/quota-widget"].map((path) => ({
+      path,
+      element: (
+        <Suspense fallback={<p role="status">Loading quota widget...</p>}>
+          <ProviderQuotaWidget />
+        </Suspense>
+      ),
+    })),
+    {
+      path: "/widget/:keyId",
+      element: (
+        <Suspense fallback={<p role="status">Loading widget...</p>}>
+          <KeyWidget />
+        </Suspense>
+      ),
+    },
     ...tabs.map(({ id, path }) => ({ path, element: <Dashboard tab={id} /> })),
     { path: "*", element: <Navigate to="/usage" replace /> },
   ]);
@@ -136,6 +163,8 @@ export function App() {
 function Dashboard({ tab }: { tab: Tab }) {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [state, setState] = useState<State>(empty);
+  const [loadError, setLoadError] = useState("");
+  const pending = useRef<AbortController | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [modal, setModal] = useState<"key" | "settings" | null>(null);
@@ -148,9 +177,32 @@ function Dashboard({ tab }: { tab: Tab }) {
     name: string;
   } | null>(null);
 
-  const reload = async () => {
-    setState(await api<State>("/state"));
-  };
+  const reload = useCallback(async () => {
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    setLoadError("");
+    const signal = AbortSignal.any([
+      controller.signal,
+      AbortSignal.timeout(45000),
+    ]);
+    try {
+      const next = await api<State>("/state", "GET", undefined, signal);
+      if (!controller.signal.aborted) setState(next);
+    } catch (failure) {
+      if (controller.signal.aborted) return;
+      const message = signal.aborted
+        ? "Dashboard data took too long to load."
+        : (failure as Error).message;
+      setLoadError(message);
+      throw new Error(message);
+    } finally {
+      if (pending.current === controller) pending.current = null;
+    }
+  }, []);
+  const load = useCallback(() => {
+    if (!pending.current) void reload().catch(() => {});
+  }, [reload]);
   useEffect(() => {
     api<{ authenticated: boolean }>("/session")
       .then((s) => setAuthenticated(s.authenticated))
@@ -161,13 +213,14 @@ function Dashboard({ tab }: { tab: Tab }) {
   }, []);
   useEffect(() => {
     if (!authenticated) return;
-    const load = () => {
-      void reload().catch((e) => setError(e.message));
-    };
     load();
     const timer = setInterval(load, 30000);
-    return () => clearInterval(timer);
-  }, [authenticated]);
+    return () => {
+      clearInterval(timer);
+      pending.current?.abort();
+      pending.current = null;
+    };
+  }, [authenticated, load]);
   const connections = state.connections;
   const connected = connections.filter((c) => c.accounts.length > 0);
   const custom = connections.filter((c) => c.provider === "custom");
@@ -190,7 +243,7 @@ function Dashboard({ tab }: { tab: Tab }) {
     setError("");
     try {
       await task();
-      await reload();
+      if (id !== "logout") await reload();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -213,16 +266,35 @@ function Dashboard({ tab }: { tab: Tab }) {
       if (failed?.status === "fulfilled") throw new Error(failed.value.error!);
     });
   }
-  if (authenticated === null)
+  const current = tabs.find((item) => item.id === tab)!;
+  if (authenticated === null || (authenticated && state === empty))
     return (
       <div className="flex min-h-svh flex-col items-center justify-center gap-8">
-        <div
-          className="flex w-64 flex-col gap-3"
-          aria-label="Loading dashboard"
-        >
-          <Skeleton className="h-3 w-full" />
-          <Skeleton className="h-3 w-3/4" />
-        </div>
+        {loadError ? (
+          <div className="flex max-w-sm flex-col items-center gap-4 px-4">
+            <Alert variant="destructive">
+              <AlertDescription>{loadError}</AlertDescription>
+            </Alert>
+            <Button variant="outline" onClick={load}>
+              Retry
+            </Button>
+          </div>
+        ) : (
+          <div
+            className="flex w-64 flex-col gap-3"
+            role="status"
+            aria-label="Loading dashboard"
+          >
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Spinner aria-hidden="true" />
+              {authenticated
+                ? "Loading " + current.name + "…"
+                : "Loading dashboard…"}
+            </div>
+            <Skeleton className="h-3 w-full" />
+            <Skeleton className="h-3 w-3/4" />
+          </div>
+        )}
       </div>
     );
   if (!authenticated)
@@ -236,7 +308,6 @@ function Dashboard({ tab }: { tab: Tab }) {
       />
     );
 
-  const current = tabs.find((t) => t.id === tab)!;
   const title = "title" in current ? current.title : current.name;
   const openKey = () => setModal("key");
 
@@ -248,6 +319,8 @@ function Dashboard({ tab }: { tab: Tab }) {
         onExit={() => {
           void action("logout", async () => {
             await api("/session", "DELETE");
+            pending.current?.abort();
+            setLoadError("");
             setAuthenticated(false);
             setState(empty);
           });
@@ -288,15 +361,18 @@ function Dashboard({ tab }: { tab: Tab }) {
               )}
             </div>
           </header>
-          {error && (
+          {(error || loadError) && (
             <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
+              <AlertDescription>{error || loadError}</AlertDescription>
               <AlertAction>
                 <Button
                   variant="ghost"
                   size="icon-sm"
                   aria-label="Dismiss error"
-                  onClick={() => setError("")}
+                  onClick={() => {
+                    setError("");
+                    setLoadError("");
+                  }}
                 >
                   <Icon icon={Cancel01Icon} />
                 </Button>
@@ -352,7 +428,9 @@ function Dashboard({ tab }: { tab: Tab }) {
               usage={state.accountUsage}
             />
           )}
-          {tab === "quota" && <QuotaManagement connections={subscriptions} />}
+          {tab === "quota" && (
+            <QuotaManagement connections={subscriptions} keys={state.keys} />
+          )}
           {tab === "connections" && (
             <div className="flex min-w-0 flex-col gap-6">
               {[true, false].map((enabled) => {

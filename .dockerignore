@@ -14,3 +14,15 @@ docs/live-codex.md
 .DS_Store
 
 bin
+.scratch
+.agents
+.codex
+.aws
+scripts
+**/.env
+**/.env.*
+**/master.key
+**/admin-token
+**/state.enc
+**/*.tar
+**/*.tar.gz

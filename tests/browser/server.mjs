@@ -5,11 +5,9 @@ import { basename, dirname, join, resolve } from "node:path";
 
 const directory = mkdtempSync(join(tmpdir(), "ai-funnel-browser-"));
 const port = process.env.FUNNEL_BROWSER_TEST_PORT ?? "4319";
-// One binary per port outside the run's directory. Playwright kills this
-// runner before it can clean up, and a binary left behind on every run adds up.
 const executable = join(
-  tmpdir(),
-  `ai-funnel-browser-backend-${port}${process.platform === "win32" ? ".exe" : ""}`,
+  directory,
+  process.platform === "win32" ? "funnel.exe" : "funnel",
 );
 function cleanup() {
   if (

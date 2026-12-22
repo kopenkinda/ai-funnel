@@ -21,23 +21,33 @@ import {
 
 export function ProviderIcon({
   provider,
+  iconUrl,
   small = false,
   className,
 }: {
   provider: Provider;
+  iconUrl?: string;
   small?: boolean;
   className?: string;
 }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   return (
     <span
       aria-hidden="true"
       className={cn(
-        "inline-flex shrink-0 items-center justify-center",
+        "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[8px]",
         small ? "size-5" : "size-7",
         className,
       )}
     >
-      {provider === "custom" ? (
+      {iconUrl && iconUrl !== failedUrl ? (
+        <img
+          src={iconUrl}
+          alt=""
+          className="size-full object-contain"
+          onError={() => setFailedUrl(iconUrl)}
+        />
+      ) : provider === "custom" ? (
         <Icon icon={Link01Icon} className="size-full text-muted-foreground" />
       ) : provider === "claude" ? (
         <img
@@ -114,11 +124,13 @@ export function Dialog({
   description,
   children,
   onClose,
+  wide = false,
 }: {
   title: string;
   description?: string;
   children: ReactNode;
   onClose: () => void;
+  wide?: boolean;
 }) {
   return (
     <DialogRoot
@@ -127,7 +139,12 @@ export function Dialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="funnel-scrollbar max-h-[90dvh] overflow-y-auto overscroll-contain sm:max-w-xl">
+      <DialogContent
+        className={cn(
+          "funnel-scrollbar max-h-[90dvh] overflow-y-auto overscroll-contain",
+          wide ? "sm:max-w-5xl" : "sm:max-w-xl",
+        )}
+      >
         <DialogHeader className="pr-8">
           <DialogTitle>
             <PrivateText>{title}</PrivateText>

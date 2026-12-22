@@ -5,19 +5,23 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"sync/atomic"
 
 	"github.com/gin-gonic/gin"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai"
 	core "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 type websocketPolicyKey struct{}
 type websocketPolicy struct {
-	connection Connection
-	grant      Grant
-	principal  string
-	selected   *atomic.Pointer[core.Auth]
+	connection      Connection
+	grant           Grant
+	principal       string
+	selected        *atomic.Pointer[core.Auth]
+	budgetRequestID string
 }
 type websocketAccess struct{ app *App }
 
@@ -30,7 +34,6 @@ func (p *websocketAccess) Authenticate(ctx context.Context, r *http.Request) (*s
 	var payload struct {
 		Model string `json:"model"`
 	}
-	// The key's current limit, so an edit applies to the next turn.
 	limit, _ := p.app.store.providerBodyLimit(bearer(r))
 	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if int64(len(body)) > limit {
@@ -39,7 +42,13 @@ func (p *websocketAccess) Authenticate(ctx context.Context, r *http.Request) (*s
 	if err != nil || json.Unmarshal(body, &payload) != nil || payload.Model == "" {
 		return nil, sdkaccess.NewDeniedError("Supply a model in the JSON request.", 400)
 	}
-	_, _, keyID, status, message := p.app.authorizeProvider(policy.connection.Provider, policy.connection.ID, bearer(r), payload.Model, true, &policy.grant, nil)
+	_, _, keyID, status, message := p.app.authorizeProvider(policy.connection.Provider, policy.connection.ID, bearer(r), payload.Model, false, &policy.grant)
+	if status == 200 && policy.budgetRequestID == "" && p.app.store.view().Keys[keyID].hasBudget() {
+		status, message = 409, "A usage budget was enabled. Reconnect this WebSocket to start budgeted turns."
+	}
+	if status == 200 && policy.budgetRequestID == "" {
+		_, _, keyID, status, message = p.app.authorizeProvider(policy.connection.Provider, policy.connection.ID, bearer(r), payload.Model, true, &policy.grant)
+	}
 	// A duplex upstream socket can forward turns without re-entering the selector.
 	// Recheck the bound account here before the SDK sends each subsequent turn.
 	if status == 200 && policy.selected != nil {
@@ -72,13 +81,30 @@ func (a *App) websocket(c *gin.Context, conn Connection, grant Grant, keyID stri
 		fail(c, 403, "WebSocket origin not allowed.")
 		return
 	}
-	principal := a.usageIdentity(keyID, conn.ID, "WS", token()[:24])
+	requestID := c.GetString("budgetWSRequestID")
+	if requestID == "" {
+		requestID = token()[:24]
+	}
+	principal := a.usageIdentity(keyID, conn.ID, "WS", requestID)
 	selected := &atomic.Pointer[core.Auth]{}
-	policy := websocketPolicy{connection: conn, grant: grant, principal: principal, selected: selected}
-	ctx := context.WithValue(c.Request.Context(), scopeKey{}, scope{provider: conn.Provider, keyID: keyID, ids: grant.AccountIDs, subscriptionOnly: grant.SubscriptionOnly, routing: grant.Routing, selected: selected})
+	policy := websocketPolicy{connection: conn, grant: grant, principal: principal, selected: selected, budgetRequestID: c.GetString("budgetWSRequestID")}
+	ctx := context.WithValue(c.Request.Context(), scopeKey{}, scope{provider: conn.Provider, keyID: keyID, ids: grant.AccountIDs, subscriptionOnly: grant.SubscriptionOnly, routing: grant.Routing, selected: selected, budgetRequestID: c.GetString("budgetWSRequestID")})
 	ctx = context.WithValue(ctx, websocketPolicyKey{}, policy)
 	c.Request = c.Request.WithContext(ctx)
 	c.Set("userApiKey", principal)
 	c.Status(http.StatusSwitchingProtocols)
-	a.responses.ResponsesWebsocket(c)
+	responses := a.responses
+	executor, _ := a.core.Executor("codex")
+	_, supportsControl := executor.(interface {
+		InterruptExecutionSession(context.Context, string, []byte) error
+	})
+	if !strings.HasPrefix(policy.budgetRequestID, "actualws-") || !supportsControl {
+		cfg := *a.base.CurrentConfig()
+		cfg.CodexResponseSteering = false
+		base := handlers.NewBaseAPIHandlers(&cfg, a.core)
+		base.PluginHost, base.ModelRouterHost = a.base.PluginHost, a.base.ModelRouterHost
+		responses = openai.NewOpenAIResponsesAPIHandler(base)
+		responses.AccessManager = a.responses.AccessManager
+	}
+	responses.ResponsesWebsocket(c)
 }

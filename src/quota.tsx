@@ -18,6 +18,7 @@ import {
   providers,
   type Provider,
   type PublicConnection,
+  type PublicKey,
 } from "./types.ts";
 import { ErrorMessage, ProviderIcon } from "./ui.tsx";
 import { Button } from "@/components/ui/button";
@@ -43,6 +44,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { ProviderQuotaWidgetAccess } from "./quota-widget-access.tsx";
+import { keyDemand } from "./quota-forecast.ts";
 
 // Each point is [unix seconds, remaining percent]. The top-level series is the
 // account's longest account-wide window; scopes are model windows like "Fable 7d".
@@ -52,6 +55,7 @@ interface Series {
 }
 type History = Record<string, Series & { scopes?: Series[] }>;
 interface Tracked {
+  accountId: string;
   points: [number, number][];
   // Usage up to each point, so any window's usage is one subtraction.
   used: number[];
@@ -153,6 +157,7 @@ function track(
       used.push(used[i - 1] + Math.max(0, points[i - 1][1] - points[i][1]));
     const reset = account.quotas.find((q) => q.label === label)?.resetsAt;
     const tracked: Tracked = {
+      accountId: account.id,
       points,
       used,
       remaining: points[points.length - 1][1],
@@ -173,12 +178,13 @@ function project(
   now: number,
   until: number,
   usage: number,
+  demand: ReturnType<typeof keyDemand>,
 ) {
   const state = accounts.map((a) => ({ ...a }));
   const total = usage * state.reduce((sum, s) => sum + s.rate, 0);
   const rows: { at: number; remaining: number; drain: number }[] = [];
   let firstEmpty: number | null = null;
-  let poolEmpty: number | null = null;
+  let poolEmpty: number | null = state.every((account) => account.remaining === 0) ? now : null;
   let nextReset: { at: number; gained: number } | null = null;
   for (let at = now + STEP; at <= until; at += STEP) {
     let gained = 0;
@@ -189,7 +195,7 @@ function project(
         s.resetsAt += s.window;
       }
     if (gained > 0) nextReset ??= { at, gained };
-    const step = (total * STEP) / HOUR;
+    const step = (total * STEP * demand(at - STEP, at)) / HOUR;
     let need = step;
     let live = state.filter((s) => s.remaining > 0);
     const wasLive = live.length > 0;
@@ -214,7 +220,7 @@ function project(
   return { rows, firstEmpty, poolEmpty, nextReset };
 }
 
-function poolChart(tracked: Tracked[], o: Options) {
+function poolChart(tracked: Tracked[], o: Options, demand: ReturnType<typeof keyDemand>) {
   if (!tracked.length) return null;
   const pool = tracked.reduce((sum, t) => sum + t.remaining, 0);
   const burn = tracked.reduce((sum, t) => sum + t.rate, 0);
@@ -235,7 +241,7 @@ function poolChart(tracked: Tracked[], o: Options) {
     rows.push({ at: o.now, recorded: value, projected: value });
   }
   const until = Math.max(o.end, o.now + HORIZON);
-  const { rows: future, ...stats } = project(tracked, o.now, until, o.usage);
+  const { rows: future, ...stats } = project(tracked, o.now, until, o.usage, demand);
   for (const r of future)
     if (r.at >= o.start && r.at <= o.end)
       rows.push({
@@ -263,8 +269,10 @@ function poolChart(tracked: Tracked[], o: Options) {
 
 export function QuotaManagement({
   connections,
+  keys,
 }: {
   connections: PublicConnection[];
+  keys: PublicKey[];
 }) {
   const [data, setData] = useState<{ history: History; now: number } | null>(
     null,
@@ -277,12 +285,17 @@ export function QuotaManagement({
   const [offset, setOffset] = useState(0);
   // The dashboard reloads connections after every refresh; follow it.
   useEffect(() => {
+    let current = true;
     api<History | null>("/quota-history")
       .then((history) => {
+        if (!current) return;
         setError("");
         setData({ history: history ?? {}, now: Date.now() });
       })
-      .catch((e) => setError((e as Error).message));
+      .catch((error) => {
+        if (current) setError((error as Error).message);
+      });
+    return () => { current = false; };
   }, [connections]);
   if (error) return <ErrorMessage>{error}</ErrorMessage>;
   if (!data) return null;
@@ -295,14 +308,17 @@ export function QuotaManagement({
   });
   if (!pools.length)
     return (
-      <Empty className="min-h-80 border">
-        <EmptyHeader>
-          <EmptyTitle>No quota history yet</EmptyTitle>
-          <EmptyDescription>
-            Each account's weekly quota is recorded from its next refresh.
-          </EmptyDescription>
-        </EmptyHeader>
-      </Empty>
+      <section className="flex flex-col gap-4">
+        <Empty className="min-h-52 border">
+          <EmptyHeader>
+            <EmptyTitle>No quota history yet</EmptyTitle>
+            <EmptyDescription>
+              Provider quota windows appear after the next account refresh. You can still manage an existing quota widget.
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+        <ProviderQuotaWidgetAccess connections={connections} />
+      </section>
     );
   const { start, end } = range(data.now, offset);
   const oldest = Math.min(
@@ -442,6 +458,7 @@ export function QuotaManagement({
         <PoolCard
           key={connection.id}
           connection={connection}
+          keys={keys}
           history={data.history}
           options={{
             now: data.now,
@@ -453,16 +470,19 @@ export function QuotaManagement({
           }}
         />
       ))}
+      <ProviderQuotaWidgetAccess connections={connections} />
     </section>
   );
 }
 
 function PoolCard({
   connection,
+  keys,
   history,
   options,
 }: {
   connection: PublicConnection;
+  keys: PublicKey[];
   history: History;
   options: Options;
 }) {
@@ -477,9 +497,18 @@ function PoolCard({
     ),
   ].sort();
   const scope = scopes.includes(selected) ? selected : "";
+  const tracked = track(connection, history, scope, now, burnHours);
+  const grantsAccess = (key: PublicKey, account: Tracked) =>
+    key.grants.some((grant) => grant.connectionId === connection.id &&
+      (grant.accountIds === null || grant.accountIds.includes(account.accountId)));
+  const clients = keys.filter((key) => connection.enabled && key.enabled && !key.archivedAt &&
+    (!key.expiresAt || Date.parse(key.expiresAt) > now) &&
+    tracked.some((account) => grantsAccess(key, account)));
+  const accessible = tracked.filter((account) => clients.some((key) => grantsAccess(key, account)));
   const chart = poolChart(
-    track(connection, history, scope, now, burnHours),
+    accessible.length ? accessible : tracked,
     options,
+    keyDemand(clients, connection.provider, options.usage),
   );
   if (!chart) return null;
   const color =
@@ -513,6 +542,7 @@ function PoolCard({
         : `None by ${new Date(chart.until).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`,
     ],
     [`Burn, last ${burnHours}h`, `${chart.burn.toFixed(1)}%/h`],
+    ["Quota data", connection.syncedAt ? `Updated ${new Date(connection.syncedAt).toLocaleString()}` : "Unknown"],
   ];
   const accounts = chart.capacity / 100;
   const empty =
@@ -523,7 +553,9 @@ function PoolCard({
       ? chart.poolEmpty
       : null;
   const poolOf = (s: string) =>
-    track(connection, history, s, now, burnHours).reduce(
+    track(connection, history, s, now, burnHours)
+      .filter((account) => !clients.length || clients.some((key) => grantsAccess(key, account)))
+      .reduce(
       (sum, t) => sum + t.remaining,
       0,
     );
@@ -561,6 +593,13 @@ function PoolCard({
         )}
       </CardHeader>
       <CardContent className="flex min-w-0 flex-col gap-6">
+        {chart.pool === 0 ? (
+          <p role="status" className="text-sm text-warning">Provider quota is exhausted. Key resets do not restore provider capacity.</p>
+        ) : chart.poolEmpty !== null && (!chart.nextReset || chart.poolEmpty < chart.nextReset.at) && (
+          <p role="status" className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-sm">
+            At this usage rate, the provider pool may run out before its next quota reset. Reduce usage or lower the daily token/USD caps on keys with access; key caps are shared across providers and do not increase provider capacity.
+          </p>
+        )}
         <div className="flex flex-wrap items-end justify-between gap-x-10 gap-y-4">
           <p className="font-heading text-5xl font-semibold tracking-tight tabular-nums">
             {Math.round(chart.pool)}%{" "}
@@ -577,6 +616,11 @@ function PoolCard({
             ))}
           </dl>
         </div>
+        {accessible.length > 0 && accessible.length < tracked.length && (
+          <p className="text-xs text-muted-foreground">
+            Forecast covers {accessible.length} of {tracked.length} accounts. Full pool: {Math.round(tracked.reduce((sum, account) => sum + account.remaining, 0))}% of {tracked.length * 100}%.
+          </p>
+        )}
         {/* Reset labels overlap on phone widths; the stats name the next one. */}
         <ChartContainer
           config={config}

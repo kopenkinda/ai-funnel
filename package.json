@@ -16,7 +16,10 @@
     "format:check": "prettier --check . && test -z \"$(gofmt -l cmd internal)\"",
     "test": "go test ./... && node --test tests/*.test.ts",
     "test:ui": "playwright test",
-    "build:ui": "tsc --noEmit && vite build"
+    "build:ui": "tsc --noEmit && vite build",
+    "ops:funnel": "python scripts/ops/funnel_status.py",
+    "ops:key": "python scripts/ops/funnel_key_quota.py",
+    "ops:keys": "python scripts/ops/funnel_key_quota.py --all"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
