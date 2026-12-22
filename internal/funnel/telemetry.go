@@ -38,6 +38,7 @@ type Cost struct {
 	CacheWrite float64 `json:"cacheWrite"`
 	Output     float64 `json:"output"`
 	Reasoning  float64 `json:"reasoning"`
+	Estimate   float64 `json:"estimate,omitempty"`
 	Priced     bool    `json:"priced"`
 	Estimated  bool    `json:"estimated,omitempty"`
 	Model      string  `json:"model,omitempty"`
@@ -117,6 +118,7 @@ type UsageTotals struct {
 	Requests          int    `json:"requests"`
 	Unpriced          int    `json:"unpriced"`
 	EstimatedRequests int    `json:"estimatedRequests,omitempty"`
+	Estimated         int    `json:"estimated,omitempty"`
 	// Stored independently so filtering survives request-log eviction.
 	Confirmed *UsageTotals `json:"confirmed,omitempty"`
 }
@@ -138,6 +140,14 @@ func (v *UsageTotals) addCost(cost Cost) {
 	v.Cost.CacheWrite += cost.CacheWrite
 	v.Cost.Output += cost.Output
 	v.Cost.Reasoning += cost.Reasoning
+	v.Cost.Estimate += cost.Estimate
+	if cost.Estimate > 0 {
+		v.Estimated++
+	}
+	v.Cost.Estimate += cost.Estimate
+	if cost.Estimate > 0 {
+		v.Estimated++
+	}
 	if cost.Estimated {
 		v.Cost.Estimated = true
 		v.EstimatedRequests++

@@ -3,23 +3,25 @@ module ai-funnel
 go 1.27.3
 
 require (
+	// Stay on the gin that CLIProxyAPI requires. The SDK reads a request's usage
+	// identity through Context.Get(string), which gin v1.11 changed to take any.
 	github.com/gin-gonic/gin v1.10.1
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/joho/godotenv v1.5.1
 	github.com/klauspost/compress v1.20.5
-	github.com/router-for-me/CLIProxyAPI/v8 v8.1.21
+	github.com/router-for-me/CLIProxyAPI/v8 v8.1.35
 	github.com/srwiley/oksvg v0.1.0
 	github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592
 	golang.org/x/crypto v0.61.0
-	golang.org/x/image v0.0.0-20211028202545-6944b10bf410
+	golang.org/x/image v0.49.0
 	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.51.0
 )
 
 require (
 	cloud.google.com/go/compute/metadata v0.3.0 // indirect
-	github.com/MoeForge/moego v0.1.0-alpha.5 // indirect
+	github.com/MoeForge/moego v0.1.0-alpha.6 // indirect
 	github.com/andybalholm/brotli v1.0.6 // indirect
 	github.com/bytedance/gopkg v0.1.3 // indirect
 	github.com/bytedance/sonic v1.15.0 // indirect

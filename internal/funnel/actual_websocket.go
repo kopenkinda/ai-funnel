@@ -61,7 +61,10 @@ func (a *App) actualWebsocket(c *gin.Context, conn Connection, grant Grant, keyI
 	defer func() { cancel(); _ = upstream.Close(); <-handlerDone }()
 	done := make(chan struct{})
 	defer close(done)
-	clients := customWebsocketRead(downstream, done, func() int64 { return a.store.providerBodyLimit(bearer(c.Request)) })
+	clients := customWebsocketRead(downstream, done, func() int64 {
+		limit, _ := a.store.providerBodyLimit(bearer(c.Request))
+		return limit
+	})
 	frames := customWebsocketRead(upstream, done)
 	model, pending, responseID := "", "", ""
 	awaitingSuccessor := false

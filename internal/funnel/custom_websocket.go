@@ -177,9 +177,7 @@ func (a *App) customWebsocket(c *gin.Context, conn Connection, grant Grant, keyI
 	done := make(chan struct{})
 	defer close(done)
 	clientFrames := customWebsocketRead(downstream, done, func() int64 {
-		a.store.mu.Lock()
-		limit := a.store.state.Keys[keyID].requestBodyLimit()
-		a.store.mu.Unlock()
+		limit, _ := a.store.providerBodyLimit(bearer(c.Request))
 		return max(defaultProviderBodyBytes, limit)
 	})
 	upstreamFrames := customWebsocketRead(upstream, done)
@@ -219,7 +217,7 @@ func (a *App) customWebsocket(c *gin.Context, conn Connection, grant Grant, keyI
 				}
 				return
 			}
-			limit := a.store.providerBodyLimit(bearer(c.Request))
+			limit, _ := a.store.providerBodyLimit(bearer(c.Request))
 			if int64(len(frame.body)) > limit {
 				if !deny("", 413, requestBodyLimitMessage(limit)) {
 					return

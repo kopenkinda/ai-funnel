@@ -32,7 +32,10 @@ func (a *App) budgetWebsocket(c *gin.Context, conn Connection, grant Grant, keyI
 	defer downstream.Close()
 	done := make(chan struct{})
 	defer close(done)
-	clients := customWebsocketRead(downstream, done, func() int64 { return a.store.providerBodyLimit(bearer(c.Request)) })
+	clients := customWebsocketRead(downstream, done, func() int64 {
+		limit, _ := a.store.providerBodyLimit(bearer(c.Request))
+		return limit
+	})
 	previousModel := ""
 	pinned := conn.ID != ""
 	for {

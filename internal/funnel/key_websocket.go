@@ -32,7 +32,8 @@ func (app *App) keyWebsocket(c *gin.Context, key Key, path string) {
 		return
 	}
 	defer downstream.Close()
-	downstream.SetReadLimit(app.store.providerBodyLimit(bearer(c.Request)))
+	limit, _ := app.store.providerBodyLimit(bearer(c.Request))
+	downstream.SetReadLimit(limit)
 	_ = downstream.SetReadDeadline(time.Now().Add(30 * time.Second))
 	messageType, first, err := downstream.ReadMessage()
 	if err != nil {

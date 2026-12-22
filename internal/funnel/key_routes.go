@@ -188,7 +188,11 @@ func (app *App) keyProvider(request *gin.Context) {
 	if request.Request.Method == "POST" {
 		var status int
 		var err error
-		limit := app.store.providerBodyLimit(value)
+		limit, known := app.store.providerBodyLimit(value)
+		if !known {
+			fail(request, 401, "Supply a valid client key.")
+			return
+		}
 		body, status, err = readProviderBody(request, limit)
 		if err != nil {
 			message := "Invalid compressed request body."
