@@ -169,7 +169,7 @@ func (a *App) releaseRouteProbe(connection, account, model string) {
 }
 
 func (a *App) keyRouteRetryAt(keyID, model string) time.Time {
-	key := a.store.read().Keys[keyID]
+	key := a.store.view().Keys[keyID]
 	a.routeMu.Lock()
 	defer a.routeMu.Unlock()
 	var earliest time.Time

@@ -230,7 +230,7 @@ func (a *App) dashboard(c *gin.Context) {
 		return
 	}
 	if p == "quota-history" && m == "GET" {
-		c.JSON(200, a.store.read().QuotaHistory)
+		c.JSON(200, a.store.view().QuotaHistory)
 		return
 	}
 	if p == "keys/recommendation" && m == "POST" {
@@ -325,7 +325,7 @@ func (a *App) dashboard(c *gin.Context) {
 		b.ID = b.Provider
 		b.Enabled = true
 		b.CreatedAt = now()
-		if existing, ok := a.store.read().Connections[b.ID]; ok {
+		if existing, ok := a.store.view().Connections[b.ID]; ok {
 			c.JSON(200, a.publicConnection(existing))
 			return
 		}
@@ -346,7 +346,7 @@ func (a *App) dashboard(c *gin.Context) {
 		auth, ok := a.core.GetByID(parts[1])
 		var conn Connection
 		if ok {
-			conn, ok = a.store.read().Connections[auth.Provider]
+			conn, ok = a.store.view().Connections[auth.Provider]
 		}
 		if !ok {
 			fail(c, 404, "Account not found.")

@@ -103,7 +103,7 @@ func writeKeyQuotaHeaders(c *gin.Context, quotas []keyQuota) {
 
 func (a *App) keyQuotaResponse(c *gin.Context, key Key) {
 	at := now().UTC()
-	d := a.store.read()
+	d := a.store.view()
 	quotas := keyQuotas(d, key, at)
 	writeKeyQuotaHeaders(c, quotas)
 	start := time.Date(at.Year(), at.Month(), 1, 0, 0, 0, 0, time.UTC)

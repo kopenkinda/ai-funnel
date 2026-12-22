@@ -43,7 +43,7 @@ func (p *websocketAccess) Authenticate(ctx context.Context, r *http.Request) (*s
 		return nil, sdkaccess.NewDeniedError("Supply a model in the JSON request.", 400)
 	}
 	_, _, keyID, status, message := p.app.authorizeProvider(policy.connection.Provider, policy.connection.ID, bearer(r), payload.Model, false, &policy.grant)
-	if status == 200 && policy.budgetRequestID == "" && p.app.store.read().Keys[keyID].hasBudget() {
+	if status == 200 && policy.budgetRequestID == "" && p.app.store.view().Keys[keyID].hasBudget() {
 		status, message = 409, "A usage budget was enabled. Reconnect this WebSocket to start budgeted turns."
 	}
 	if status == 200 && policy.budgetRequestID == "" {

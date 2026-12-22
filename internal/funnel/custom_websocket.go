@@ -243,7 +243,7 @@ func (a *App) customWebsocket(c *gin.Context, conn Connection, grant Grant, keyI
 				}
 				continue
 			}
-			key := a.store.read().Keys[keyID]
+			key := a.store.view().Keys[keyID]
 			managedID := c.GetString("budgetWSRequestID")
 			if key.strictBudget() && managedID == "" {
 				if !deny(model, 409, "A usage budget was enabled. Reconnect this WebSocket to start budgeted turns.") {

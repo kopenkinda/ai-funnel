@@ -1,6 +1,7 @@
 package funnel
 
 import (
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -9,12 +10,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/klauspost/compress/zstd"
 	core "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
@@ -259,11 +263,13 @@ type diskState struct {
 	QuotaHistory map[string]QuotaHistory `json:"quotaHistory,omitempty"`
 }
 type Store struct {
-	mu     sync.Mutex
-	dir    string
-	cipher cipher.AEAD
-	state  diskState
-	Admin  string
+	mu      sync.Mutex
+	writer  sync.Mutex
+	encoder *zstd.Encoder
+	dir     string
+	cipher  cipher.AEAD
+	state   diskState
+	Admin   string
 	// Codex refresh receipts. Holding them here keeps the SDK from writing
 	// rotated tokens to plaintext files under the auth directory.
 	refreshMu sync.Mutex
@@ -431,6 +437,17 @@ func NewStore(dir, admin string) (*Store, error) {
 		if e != nil {
 			return nil, e
 		}
+		if bytes.HasPrefix(b, []byte(compressedState)) {
+			decoder, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1))
+			if err != nil {
+				return nil, err
+			}
+			b, e = decoder.DecodeAll(b[len(compressedState):], nil)
+			decoder.Close()
+			if e != nil {
+				return nil, e
+			}
+		}
 		if e = json.Unmarshal(b, &s.state); e != nil {
 			return nil, e
 		}
@@ -543,12 +560,88 @@ func NewStore(dir, admin string) (*Store, error) {
 	}
 	return s, nil
 }
-func (s *Store) read() diskState {
+
+// Published snapshots are immutable. Never mutate references returned by view.
+func (s *Store) view() diskState {
 	s.mu.Lock()
-	b, _ := json.Marshal(s.state)
-	s.mu.Unlock()
-	var d diskState
-	_ = json.Unmarshal(b, &d)
+	defer s.mu.Unlock()
+	return s.state
+}
+
+// Copy large value-only indexes directly, and use the existing JSON representation
+// to detach nested configuration, SDK credentials and quota history.
+func (d diskState) clone() (diskState, error) {
+	src := d
+	d.Requests = nil
+	d.KeyBudgetAdmissions = nil
+	d.KeyBudgetRecorded = nil
+	d.KeyBudgetUsage = nil
+	d.KeyBudgetReservations = nil
+	d.KeyBudgetSettlements = nil
+	d.ResponseAffinities = nil
+	d.Daily = nil
+	d.Hourly = nil
+	d.KeyDaily = nil
+	d.KeyHourly = nil
+	d.ConnectionDaily = nil
+	d.ConnectionHourly = nil
+
+	b, err := json.Marshal(d)
+	if err != nil {
+		return diskState{}, err
+	}
+	var out diskState
+	if err = json.Unmarshal(b, &out); err != nil {
+		return diskState{}, err
+	}
+	out.Requests = slices.Clone(src.Requests)
+	for i, r := range out.Requests {
+		if r.Tokens != nil {
+			v := *r.Tokens
+			out.Requests[i].Tokens = &v
+		}
+		if r.Cost != nil {
+			v := *r.Cost
+			out.Requests[i].Cost = &v
+		}
+	}
+	out.KeyBudgetAdmissions = maps.Clone(src.KeyBudgetAdmissions)
+	out.KeyBudgetRecorded = maps.Clone(src.KeyBudgetRecorded)
+	out.KeyBudgetUsage = maps.Clone(src.KeyBudgetUsage)
+	out.KeyBudgetReservations = maps.Clone(src.KeyBudgetReservations)
+	out.KeyBudgetSettlements = maps.Clone(src.KeyBudgetSettlements)
+	out.ResponseAffinities = maps.Clone(src.ResponseAffinities)
+
+	out.Daily = cloneBuckets(src.Daily)
+	out.Hourly = cloneBuckets(src.Hourly)
+	out.KeyDaily = cloneBuckets(src.KeyDaily)
+	out.KeyHourly = cloneBuckets(src.KeyHourly)
+	out.ConnectionDaily = cloneBuckets(src.ConnectionDaily)
+	out.ConnectionHourly = cloneBuckets(src.ConnectionHourly)
+	return out, nil
+}
+
+func cloneBuckets(src map[string]DailyUsage) map[string]DailyUsage {
+	buckets := maps.Clone(src)
+	for k, v := range buckets {
+		if v.Confirmed != nil {
+			v.Confirmed = cloneConfirmed(v.Confirmed)
+			buckets[k] = v
+		}
+	}
+	return buckets
+}
+
+func cloneConfirmed(v *UsageTotals) *UsageTotals {
+	if v == nil {
+		return nil
+	}
+	copy := *v
+	copy.Confirmed = cloneConfirmed(v.Confirmed)
+	return &copy
+}
+func (s *Store) read() diskState {
+	d, _ := s.view().clone()
 	return d
 }
 
@@ -562,9 +655,8 @@ func (s *Store) validSession(token string) bool {
 }
 
 func (s *Store) dashboardSnapshot() (diskState, map[string][]keyQuota, map[string]map[string]quotaKeyPace, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	data := &s.state
+	snapshotData := s.view()
+	data := &snapshotData
 	at := now().UTC()
 	quotas := make(map[string][]keyQuota)
 	for _, key := range data.Keys {
@@ -600,22 +692,36 @@ func (s *Store) routingInputs(provider string, ids []string) (Routing, map[strin
 	}
 	return s.state.Settings.routing(provider), snaps
 }
+
+// The version marker lives inside the authenticated payload. Legacy JSON
+// remains readable and is upgraded only after a successful write.
+const compressedState = "AFZ1"
+
 func (s *Store) change(fn func(*diskState) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	backup, _ := json.Marshal(s.state)
-	if e := fn(&s.state); e != nil {
-		_ = json.Unmarshal(backup, &s.state)
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	next, e := s.view().clone()
+	if e != nil {
 		return e
 	}
-	b, e := json.Marshal(s.state)
-	if e != nil {
-		_ = json.Unmarshal(backup, &s.state)
+	if e = fn(&next); e != nil {
 		return e
+	}
+	b, e := json.Marshal(next)
+	if e != nil {
+		return e
+	}
+	if len(b) > 4096 {
+		if s.encoder == nil {
+			s.encoder, e = zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1), zstd.WithEncoderLevel(zstd.SpeedFastest))
+			if e != nil {
+				return e
+			}
+		}
+		b = s.encoder.EncodeAll(b, []byte(compressedState))
 	}
 	nonce := make([]byte, s.cipher.NonceSize())
 	if _, e = rand.Read(nonce); e != nil {
-		_ = json.Unmarshal(backup, &s.state)
 		return e
 	}
 	b = s.cipher.Seal(nonce, nonce, b, nil)
@@ -637,8 +743,10 @@ func (s *Store) change(fn func(*diskState) error) error {
 		}
 	}
 
-	if e != nil {
-		_ = json.Unmarshal(backup, &s.state)
+	if e == nil {
+		s.mu.Lock()
+		s.state = next
+		s.mu.Unlock()
 	}
 	return e
 }

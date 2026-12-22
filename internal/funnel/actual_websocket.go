@@ -103,7 +103,7 @@ func (a *App) actualWebsocket(c *gin.Context, conn Connection, grant Grant, keyI
 					continue
 				}
 				if control.Type == "response.steer" {
-					key := a.store.read().Keys[keyID]
+					key := a.store.view().Keys[keyID]
 					if key.BudgetMode != "actual" {
 						_ = customWebsocketError(downstream, 409, "Budget mode changed. Reconnect this WebSocket.")
 						return
@@ -123,7 +123,7 @@ func (a *App) actualWebsocket(c *gin.Context, conn Connection, grant Grant, keyI
 				_ = customWebsocketError(downstream, 409, "Wait for the current response to finish.")
 				continue
 			}
-			key := a.store.read().Keys[keyID]
+			key := a.store.view().Keys[keyID]
 			if key.BudgetMode != "actual" {
 				_ = customWebsocketError(downstream, 409, "Budget mode changed. Reconnect this WebSocket.")
 				return

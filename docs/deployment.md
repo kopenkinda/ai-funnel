@@ -10,6 +10,10 @@
 
 The SDK uses the encrypted store for login and token refresh, so no persistent plaintext credential files are created. Temporary OAuth callback files live in the private `oauth-sessions` directory until the SDK consumes them. All files use owner-only permissions. A lock file allows one process per data directory.
 
+Readers use the last committed snapshot while the next one is written. Writes run in sequence. Requests that reserve a budget wait for the reservation to be saved before dispatch.
+
+The service reads legacy encrypted JSON and compresses snapshots larger than 4 KiB with Zstandard before encryption. The `AFZ1` marker is inside the authenticated payload. Older binaries cannot read compressed snapshots. Keep the original volume when upgrading. After new traffic or token refreshes, follow the [cutover recovery steps](cutover.md) to avoid losing updates.
+
 Back up the whole directory while the service is stopped. Dashboard sessions use HTTP-only cookies, and dashboard mutations reject foreign origins. Runtime data, environment files and local notes are excluded from Git and Docker build contexts.
 
 ## Docker

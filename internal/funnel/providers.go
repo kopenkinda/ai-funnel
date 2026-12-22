@@ -233,7 +233,7 @@ func parseQuota(label string, window map[string]any, percentField, resetField st
 }
 func object(v any) map[string]any { m, _ := v.(map[string]any); return m }
 func (a *App) refresh(ctx context.Context, conn Connection) {
-	archived := a.store.read().Archived
+	archived := a.store.view().Archived
 	for _, auth := range a.core.List() {
 		if auth.Provider == conn.Provider && !archived[auth.ID] {
 			a.refreshAccount(ctx, conn, auth)
@@ -242,7 +242,7 @@ func (a *App) refresh(ctx context.Context, conn Connection) {
 }
 
 func (a *App) refreshAccount(ctx context.Context, conn Connection, auth *core.Auth) {
-	previous := a.store.read().Snapshots[auth.ID]
+	previous := a.store.view().Snapshots[auth.ID]
 	started := now()
 	snap := Snapshot{At: started, Started: started, Quotas: []Quota{}, Plan: previous.Plan, PlanTier: previous.PlanTier}
 	target := "https://chatgpt.com/backend-api/wham/usage"
@@ -276,7 +276,7 @@ func (a *App) refreshAccount(ctx context.Context, conn Connection, auth *core.Au
 				var resetErr error
 				snap.ResetCredits, resetErr = parseClaudeCredits(data, snap.At)
 				if resetErr != nil {
-					snap.ResetCredits = claudeCreditsUnavailable(a.store.read().Snapshots[auth.ID].ResetCredits)
+					snap.ResetCredits = claudeCreditsUnavailable(a.store.view().Snapshots[auth.ID].ResetCredits)
 				}
 			}
 		}
@@ -291,7 +291,7 @@ func (a *App) refreshAccount(ctx context.Context, conn Connection, auth *core.Au
 		if snap.SignedOut {
 			snap.Error = "Signed out. Sign in again to restore this account."
 		}
-		old := a.store.read().Snapshots[auth.ID]
+		old := a.store.view().Snapshots[auth.ID]
 		snap.Quotas = old.Quotas
 		snap.ResetCredits = old.ResetCredits
 		snap.Hub = old.Hub
@@ -368,7 +368,7 @@ func (a *App) provider(c *gin.Context) {
 			fail(c, status, message)
 			return
 		}
-		key, ok := a.store.read().Keys[keyID]
+		key, ok := a.store.view().Keys[keyID]
 		if !ok {
 			fail(c, 401, "Supply an active client key.")
 			return
@@ -420,8 +420,8 @@ func (a *App) provider(c *gin.Context) {
 func (a *App) serveProvider(c *gin.Context, provider, id, path string, body []byte, model string, isWS, tracked bool) {
 	value := bearer(c.Request)
 	conn, grant, keyID, status, message := a.authorizeProvider(provider, id, value, model, !isWS && c.Request.Method == "POST", nil)
-	if key, ok := a.store.read().Keys[keyID]; ok {
-		writeKeyQuotaHeaders(c, keyQuotas(a.store.read(), key, now()))
+	if key, ok := a.store.view().Keys[keyID]; ok {
+		writeKeyQuotaHeaders(c, keyQuotas(a.store.view(), key, now()))
 	}
 	if status != 200 {
 		if keyID != "" {
@@ -454,11 +454,11 @@ func (a *App) serveAuthorizedProvider(c *gin.Context, conn Connection, grant Gra
 		defer release()
 	}
 	if isWS {
-		if a.store.read().Keys[keyID].BudgetMode == "actual" && !conn.isCustom() {
+		if a.store.view().Keys[keyID].BudgetMode == "actual" && !conn.isCustom() {
 			a.actualWebsocket(c, conn, grant, keyID, path)
 			return
 		}
-		if a.store.read().Keys[keyID].strictBudget() {
+		if a.store.view().Keys[keyID].strictBudget() {
 			a.budgetWebsocket(c, conn, grant, keyID, path)
 			return
 		}
@@ -588,7 +588,7 @@ func (a *App) serveAuthorizedProvider(c *gin.Context, conn Connection, grant Gra
 
 // RefreshAll serializes background quota reads instead of bursting provider endpoints.
 func (a *App) RefreshAll(ctx context.Context) {
-	for _, conn := range a.store.read().Connections {
+	for _, conn := range a.store.view().Connections {
 		if ctx.Err() != nil {
 			return
 		}
@@ -599,7 +599,7 @@ func (a *App) RefreshAll(ctx context.Context) {
 }
 
 func (a *App) authorizeProvider(provider, id, value, model string, reserve bool, expected *Grant, pinned ...*ResponseAffinity) (conn Connection, grant Grant, keyID string, status int, message string) {
-	for _, k := range a.store.read().Keys {
+	for _, k := range a.store.view().Keys {
 		if value != "" && k.Hash == digest(value) {
 			keyID = k.ID
 			break
@@ -610,7 +610,7 @@ func (a *App) authorizeProvider(provider, id, value, model string, reserve bool,
 	}
 	authProviders := a.accountProviders()
 	claimedProbe := false
-	err := a.store.change(func(d *diskState) error {
+	authorize := func(d *diskState) error {
 		k, ok := d.Keys[keyID]
 		if !ok || k.ArchivedAt != nil || !k.Enabled || (k.ExpiresAt != nil && !k.ExpiresAt.After(now())) {
 			status = 401
@@ -711,7 +711,14 @@ func (a *App) authorizeProvider(provider, id, value, model string, reserve bool,
 		k.LastUsedAt = &t
 		d.Keys[k.ID] = k
 		return nil
-	})
+	}
+	var err error
+	if reserve && model != "" {
+		err = a.store.change(authorize)
+	} else {
+		current := a.store.view()
+		err = authorize(&current)
+	}
 	if err != nil {
 		if claimedProbe {
 			a.releaseRouteProbe(conn.ID, conn.CustomAccounts[0].ID, model)

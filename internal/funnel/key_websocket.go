@@ -50,7 +50,7 @@ func (app *App) keyWebsocket(c *gin.Context, key Key, path string) {
 		deny(400, "Start this WebSocket with a response.create frame containing a model.")
 		return
 	}
-	current, exists := app.store.read().Keys[key.ID]
+	current, exists := app.store.view().Keys[key.ID]
 	if !exists || !current.Enabled || current.ArchivedAt != nil || current.ExpiresAt != nil && !current.ExpiresAt.After(now()) || current.Hash != key.Hash {
 		deny(401, "This client key is paused, archived, or expired.")
 		return

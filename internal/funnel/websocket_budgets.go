@@ -58,7 +58,7 @@ func (a *App) budgetWebsocket(c *gin.Context, conn Connection, grant Grant, keyI
 			_ = customWebsocketError(downstream, 400, "Budgeted turns require self-contained response.create events.")
 			continue
 		}
-		if a.store.read().Keys[keyID].strictBudget() {
+		if a.store.view().Keys[keyID].strictBudget() {
 			_, err = boundBudgetRequest(body, path)
 		}
 		if err != nil {
@@ -68,7 +68,7 @@ func (a *App) budgetWebsocket(c *gin.Context, conn Connection, grant Grant, keyI
 			continue
 		}
 		if !pinned {
-			key := a.store.read().Keys[keyID]
+			key := a.store.view().Keys[keyID]
 			candidates, candidateErr := a.keyCandidates(c, key, path, model, true, true)
 			if candidateErr != nil || len(candidates) == 0 {
 				_ = customWebsocketError(downstream, 503, "No permitted Codex connection serves this model.")

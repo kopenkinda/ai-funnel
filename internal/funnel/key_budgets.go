@@ -251,7 +251,7 @@ func reserveKeyBudget(store *Store, keyID, reservationID, provider, model, path 
 }
 
 func reserveTurnBudget(store *Store, keyID, reservationID, provider, model, path string, body []byte, connectionID string) ([]byte, error) {
-	state := store.read()
+	state := store.view()
 	key, ok := state.Keys[keyID]
 	if !ok {
 		return nil, errKeyBudgetExceeded

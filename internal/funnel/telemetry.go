@@ -233,7 +233,7 @@ func (a *App) HandleUsage(_ context.Context, r sdkusage.Record) {
 	if transport == "WS" && strings.HasPrefix(parent, "actualws-") {
 		prefix := parent + "-"
 		var latest time.Time
-		for id, admission := range a.store.read().KeyBudgetAdmissions {
+		for id, admission := range a.store.view().KeyBudgetAdmissions {
 			if admission.KeyID == keyID && strings.HasPrefix(id, prefix) && !admission.At.After(r.RequestedAt) && admission.At.After(latest) {
 				parent, latest = id, admission.At
 			}

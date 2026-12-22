@@ -23,7 +23,7 @@ func (k Key) public() Key {
 // keyUsage returns one key's day and hour buckets, in the same shape as the
 // Usage page's, so the dashboard can chart them with the same component.
 func (a *App) keyUsage(c *gin.Context, id string) {
-	d := a.store.read()
+	d := a.store.view()
 	if _, ok := d.Keys[id]; !ok {
 		fail(c, 404, "Key not found.")
 		return
@@ -62,7 +62,7 @@ func (a *App) resetKeyBudgets(c *gin.Context, id string) {
 	c.JSON(200, gin.H{"ok": true, "lastBudgetResetAt": at})
 }
 func (a *App) keyBudgetState(c *gin.Context, id string) {
-	d := a.store.read()
+	d := a.store.view()
 	if _, ok := d.Keys[id]; !ok {
 		fail(c, 404, "Key not found.")
 		return
@@ -342,7 +342,7 @@ AutoResetBudgetOnProviderQuota bool `json:"autoResetBudgetOnProviderQuota"`
 	k := Key{ID: token()[:24], Name: b.Name, Hash: digest(value), Prefix: value[:min(8, len(value)/2)], Enabled: true, ExpiresAt: b.ExpiresAt, DailyLimit: b.DailyLimit, DailyTokenLimit: b.DailyTokenLimit, WeeklyTokenLimit: b.WeeklyTokenLimit, MonthlyTokenLimit: b.MonthlyTokenLimit, DailyCostLimitUSD: b.DailyCostLimitUSD, WeeklyCostLimitUSD: b.WeeklyCostLimitUSD, MonthlyCostLimitUSD: b.MonthlyCostLimitUSD, MaxRequestBodyMiB: b.MaxRequestBodyMiB, Grants: b.Grants, Imported: b.Existing != "", CreatedAt: now()}
 	k.BudgetMode = b.BudgetMode
 k.AutoResetBudgetOnProviderQuota = b.AutoResetBudgetOnProviderQuota
-	if err := validateKey(k, a.store.read().Connections, a.accountProviders()); err != nil {
+	if err := validateKey(k, a.store.view().Connections, a.accountProviders()); err != nil {
 		fail(c, 400, err.Error())
 		return
 	}

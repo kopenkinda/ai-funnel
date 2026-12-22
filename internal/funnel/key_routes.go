@@ -76,7 +76,7 @@ func (app *App) pickKeyConnection(candidates []keyCandidate) (Connection, bool) 
 }
 
 func (app *App) keyCandidates(request *gin.Context, key Key, path, model string, isWS bool, stream bool) ([]keyCandidate, error) {
-	state := app.store.read()
+	state := app.store.view()
 	candidates := []keyCandidate{}
 	for _, grant := range key.Grants {
 		conn, exists := state.Connections[grant.ConnectionID]
@@ -159,7 +159,7 @@ func (app *App) keyProvider(request *gin.Context) {
 		fail(request, 404, "Key route not found.")
 		return
 	}
-	key, exists := app.store.read().Keys[parts[0]]
+	key, exists := app.store.view().Keys[parts[0]]
 	value := bearer(request.Request)
 	if !exists || value == "" || key.Hash != digest(value) || !key.Enabled || key.ArchivedAt != nil ||
 		(key.ExpiresAt != nil && !key.ExpiresAt.After(now())) {
@@ -171,7 +171,7 @@ func (app *App) keyProvider(request *gin.Context) {
 		app.keyQuotaResponse(request, key)
 		return
 	}
-	writeKeyQuotaHeaders(request, keyQuotas(app.store.read(), key, now()))
+	writeKeyQuotaHeaders(request, keyQuotas(app.store.view(), key, now()))
 	isWS := websocket.IsWebSocketUpgrade(request.Request) && request.Request.Method == "GET" &&
 		(path == "/v1/responses" || path == "/backend-api/codex/responses")
 	if !isWS && !allowedPath("custom", path, request.Request.Method) && !allowedPath("codex", path, request.Request.Method) && !allowedPath("claude", path, request.Request.Method) {
@@ -208,7 +208,7 @@ func (app *App) keyProvider(request *gin.Context) {
 	var pinned *ResponseAffinity
 	if request.Request.Method == "POST" {
 		var affinityErr error
-		pinned, affinityErr = findResponseAffinity(app.store.read(), key.ID, payload.PreviousResponseID, payload.Conversation)
+		pinned, affinityErr = findResponseAffinity(app.store.view(), key.ID, payload.PreviousResponseID, payload.Conversation)
 		if affinityErr != nil {
 			fail(request, 409, affinityErr.Error())
 			return
