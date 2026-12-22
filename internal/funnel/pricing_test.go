@@ -21,6 +21,7 @@ func TestGPT6xPrices(t *testing.T) {
 		{"gpt-6.2-sol", "ultrafast", promotionEnd, .00355 * 6},
 		{"gpt-6.3-astra", "default", before, .0142},
 		{"gpt-6.3-astra", "fast", before, .0142 * 2},
+		{"gpt-5.6-sol", "default", before, .00975},
 	} {
 		got := estimateCost("custom", test.model, test.tier, tokens, test.at)
 		if !got.Priced || got.Version != pricingAsOf || math.Abs(got.Min-test.want) > 1e-10 {

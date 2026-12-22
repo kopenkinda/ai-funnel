@@ -15,8 +15,8 @@ const pricingAsOf = "2026-12-22"
 type rate struct{ input, output, read, writeMin, writeMax float64 }
 
 var prices = map[string]rate{
-	// GPT-6.2 and GPT-6.3 rates, the GPT-6.2 Ultrafast promotion, and Claude
-	// Opus 5.6 and Sonnet 5.6 rates verified on 2026-12-22.
+	// GPT-6.2, GPT-6.3 and GPT-5.6 Sol rates, the GPT-6.2 Ultrafast promotion,
+	// and Claude Opus 5.6 and Sonnet 5.6 rates verified on 2026-12-22.
 	"gpt-6.3-astra":     {8, 40, .4, 10, 20},
 	"gpt-6.2-sol":       {2, 10, .1, 2.5, 5},
 	"gpt-6.2-astra":     {8, 40, .4, 10, 20},
@@ -27,7 +27,7 @@ var prices = map[string]rate{
 	"gpt-6.1-sol":       {2, 10, .1, 2.5, 5},
 	"gpt-6.1-terra":     {1, 5, .05, 1.25, 2.5},
 	"gpt-6-luna":        {.1, .5, .01, .125, .25},
-	"gpt-5.6-sol":       {4, 20, .4, 5, 10},
+	"gpt-5.6-sol":       {5, 30, .5, 6.25, 12.5},
 	"codex-auto-review": {}, // Codex auto-review is not billed.
 	"claude-fable-5-2":  {8, 40, .2, 10, 16},
 	"claude-fable-5-1":  {10, 50, .25, 12.5, 20},
@@ -73,8 +73,8 @@ func estimateCost(provider, model, tier string, t Tokens, at time.Time) Cost {
 	}
 	gpt62 := name == "gpt-6.2-sol" || name == "gpt-6.2-astra"
 	gpt63 := name == "gpt-6.3-astra"
-	// Rows added after the 2026-11-11 table carry the later date.
-	if gpt62 || gpt63 || name == "claude-opus-5-6" || name == "claude-sonnet-5-6" {
+	// Rows added or changed after the 2026-11-11 table carry the later date.
+	if gpt62 || gpt63 || name == "gpt-5.6-sol" || name == "claude-opus-5-6" || name == "claude-sonnet-5-6" {
 		c.Version = pricingAsOf
 	}
 	p, ok := prices[name]
