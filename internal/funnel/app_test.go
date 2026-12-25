@@ -72,6 +72,44 @@ func TestOAuthStorageSurvivesRestart(t *testing.T) {
 	}
 }
 
+// rotatingExecutor refreshes like the SDK's Claude executor: it replaces the
+// tokens in Metadata and leaves the login's Storage alone.
+type rotatingExecutor struct{ captureExecutor }
+
+func (*rotatingExecutor) Identifier() string { return "claude" }
+func (*rotatingExecutor) Refresh(_ context.Context, a *core.Auth) (*core.Auth, error) {
+	a.Metadata["access_token"], a.Metadata["refresh_token"] = "rotated-access-token", "rotated-refresh-token"
+	return a, nil
+}
+
+// Refresh tokens work once. Putting the login's tokens back after a refresh
+// signs the account out at the next one.
+func TestRefreshAfterLoginKeepsRotatedTokens(t *testing.T) {
+	ctx := context.Background()
+	s, e := NewStore(t.TempDir(), "storage-test-dashboard-key")
+	if e != nil {
+		t.Fatal(e)
+	}
+	m := core.NewManager(s, nil, nil)
+	m.RegisterExecutor(&rotatingExecutor{})
+	login := &core.Auth{ID: "new-login", Provider: "claude", Metadata: map[string]any{"email": "person@example.com"}, Storage: &loginTokens{"initial-access-token", "initial-refresh-token"}}
+	if _, e = s.Save(ctx, login); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = m.Register(core.WithSkipPersist(ctx), login); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = m.ForceRefreshAuth(ctx, login.ID); e != nil {
+		t.Fatal(e)
+	}
+	live, _ := m.GetByID(login.ID)
+	for where, auth := range map[string]*core.Auth{"memory": live, "store": s.read().Auths[login.ID]} {
+		if auth.Metadata["refresh_token"] != "rotated-refresh-token" || auth.Metadata["access_token"] != "rotated-access-token" {
+			t.Errorf("%s kept the login's used tokens: %v", where, auth.Metadata["refresh_token"])
+		}
+	}
+}
+
 type PublicConnectionFixture struct {
 	Accounts []Account `json:"accounts"`
 }
