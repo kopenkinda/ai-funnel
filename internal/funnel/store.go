@@ -487,6 +487,9 @@ func (s *Store) Save(_ context.Context, a *core.Auth) (string, error) {
 		var metadata map[string]any
 		_ = json.Unmarshal(b, &metadata)
 		a.Metadata = metadata
+		// Metadata now holds the login's tokens. Claude refreshes only update
+		// Metadata, so a kept Storage would put the used tokens back on the next save.
+		a.Storage = nil
 	}
 	return "encrypted:" + a.ID, e
 }
