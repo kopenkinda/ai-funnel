@@ -36,7 +36,7 @@ Account rows show plan multipliers and any status other than healthy. Paused and
 
 The refresh button on an account row in **Manage → Accounts** reads that account's quotas again.
 
-A Codex account that hits its usage limit is skipped until the reset time OpenAI gave. If OpenAI restores the allowance sooner, the next quota read that shows allowance left puts the account back in use, once the limit error is at least five minutes old.
+A Codex account that hits its usage limit is skipped until the reset time OpenAI gave. If OpenAI restores the allowance sooner, the next quota read that shows allowance left puts the account back in use, once the account has gone five minutes without a new limit error or other change.
 
 ### Archiving accounts
 
