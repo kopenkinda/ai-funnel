@@ -74,6 +74,14 @@ func requestTier(provider string, body []byte) string {
 	return str(fields["service_tier"])
 }
 
+func (d *diskState) recentUsage(keyID string) map[string]PeriodUsage {
+	recent := map[string]PeriodUsage{}
+	for _, period := range budgetPeriods {
+		recent[period] = d.periodUsage(keyID, period, now())
+	}
+	return recent
+}
+
 // checkBudget returns the error for a request the key's budget does not allow.
 func (d *diskState) checkBudget(k Key, provider, model, tier string, at time.Time) (status int, message string) {
 	b := k.Budget

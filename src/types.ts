@@ -92,6 +92,11 @@ export interface Budget {
   usd?: number;
   tokens?: number;
 }
+export interface PeriodUsage {
+  usd: number;
+  tokens: number;
+  unpriced: number;
+}
 export interface PublicKey {
   id: string;
   name: string;
@@ -103,16 +108,14 @@ export interface PublicKey {
   maxRequestBodyMiB?: number | null;
   budget?: Budget;
   // Usage since the start of each budget period, in UTC.
-  recent?: Record<
-    BudgetPeriod,
-    { usd: number; tokens: number; unpriced: number }
-  >;
+  recent?: Record<BudgetPeriod, PeriodUsage>;
   grants: Grant[];
   imported: boolean;
   createdAt: string;
   lastUsedAt: string | null;
   requestsToday: number;
   hasHubKey?: boolean;
+  hasUsageLink?: boolean;
   hubResets?: boolean;
   hubEmails?: boolean;
 }

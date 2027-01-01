@@ -48,6 +48,9 @@ type Key struct {
 	HubResets bool                   `json:"hubResets,omitempty"`
 	HubEmails bool                   `json:"hubEmails,omitempty"`
 	HasHubKey bool                   `json:"hasHubKey,omitempty"`
+	// UsageHash is the digest of the secret in the key's read-only usage link.
+	UsageHash    string `json:"usageHash,omitempty"`
+	HasUsageLink bool   `json:"hasUsageLink,omitempty"`
 }
 type Connection struct {
 	ID        string    `json:"id"`

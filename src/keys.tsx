@@ -11,6 +11,7 @@ import {
 import type {
   Budget,
   DailyUsage,
+  PeriodUsage,
   PublicConnection,
   PublicKey,
   Routing,
@@ -280,10 +281,12 @@ export function KeyManager({
             </div>
           </dl>
           {selected.budget && selected.recent && (
-            <KeyBudget
-              budget={selected.budget}
-              used={selected.recent[selected.budget.period]}
-            />
+            <div className="px-5 pb-6 sm:px-7">
+              <KeyBudget
+                budget={selected.budget}
+                used={selected.recent[selected.budget.period]}
+              />
+            </div>
           )}
           <Tabs
             value={pane}
@@ -319,12 +322,20 @@ export function KeyManager({
                 />
               </div>
               {!selected.archivedAt && (
-                <KeyHubAccess
-                  key={selected.id}
-                  clientKey={selected}
-                  origin={origin}
-                  onSaved={onSaved}
-                />
+                <>
+                  <KeyUsageLink
+                    key={`link:${selected.id}`}
+                    clientKey={selected}
+                    origin={origin}
+                    onSaved={onSaved}
+                  />
+                  <KeyHubAccess
+                    key={selected.id}
+                    clientKey={selected}
+                    origin={origin}
+                    onSaved={onSaved}
+                  />
+                </>
               )}
             </TabsContent>
           </Tabs>
@@ -343,12 +354,12 @@ export function KeyManager({
 }
 
 // Shows how full the budget is. Both limits apply, so each gets a bar.
-function KeyBudget({
+export function KeyBudget({
   budget,
   used,
 }: {
   budget: Budget;
-  used: { usd: number; tokens: number; unpriced: number };
+  used: PeriodUsage;
 }) {
   const limits = [
     budget.usd && { used: used.usd, limit: budget.usd, format: money },
@@ -359,10 +370,7 @@ function KeyBudget({
     },
   ].filter((v) => !!v);
   return (
-    <section
-      aria-label="Budget"
-      className="flex flex-col gap-3 px-5 pb-6 sm:px-7"
-    >
+    <section aria-label="Budget" className="flex flex-col gap-3">
       {limits.map(({ used, limit, format }) => {
         const share = Math.min(100, (used / limit) * 100);
         const text = `${format(used)} of ${format(limit)}`;
@@ -435,6 +443,83 @@ function KeyUsage({
       connections={connections}
       resets={false}
     />
+  );
+}
+
+function KeyUsageLink({
+  clientKey,
+  origin,
+  onSaved,
+}: {
+  clientKey: PublicKey;
+  origin: string;
+  onSaved: () => Promise<void>;
+}) {
+  const [link, setLink] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function change(method: "POST" | "DELETE") {
+    setBusy(true);
+    setError("");
+    try {
+      const { token } = await api<{ token?: string }>(
+        `/keys/${clientKey.id}/usage-link`,
+        method,
+      );
+      setLink(token ? `${origin}/shared/${clientKey.id}#${token}` : "");
+      await onSaved();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section
+      aria-label="Usage link"
+      className="flex flex-col gap-4 border-t px-5 py-6 sm:px-7"
+    >
+      <div className="flex flex-col gap-1">
+        <h3 className="text-sm font-medium">Usage link</h3>
+        <p className="text-sm text-muted-foreground">
+          A page with this key's name, usage and budget that opens without the
+          dashboard key. Anyone with the link can see it. It can't send requests
+          and shows no accounts.
+        </p>
+      </div>
+      {error && <ErrorMessage>{error}</ErrorMessage>}
+      {link && (
+        <div className="flex flex-col gap-2">
+          <div className="flex gap-2">
+            <Input readOnly aria-label="Link to share" value={link} />
+            <CopyButton value={link} onError={setError} />
+          </div>
+          <FieldDescription>
+            Copy the link now. It isn't shown again.
+          </FieldDescription>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          onClick={() => void change("POST")}
+        >
+          {clientKey.hasUsageLink ? "Replace link" : "Create link"}
+        </Button>
+        {clientKey.hasUsageLink && (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() => void change("DELETE")}
+          >
+            Revoke link
+          </Button>
+        )}
+      </div>
+    </section>
   );
 }
 

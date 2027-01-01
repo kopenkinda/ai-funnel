@@ -91,6 +91,12 @@ The budget is compared with the usage Funnel already records, so a new budget in
 
 A used-up budget answers 429 with the time it resets. Codex and the official SDKs stop instead of retrying. The API field is `budget`, for example `{"period":"week","usd":50,"tokens":20000000}`. Leave it out of a patch to keep the saved value, or send `null` to remove it.
 
+### Usage link
+
+**Usage link** on a key's Settings tab creates a read-only page with the key's name, usage graphs and budget. Use it for someone who has the key but not the dashboard, or for a screen that is always on. It refreshes every 30 seconds.
+
+Anyone with the link can open the page. It cannot send requests, and it shows no accounts, models or requests. **Replace link** and **Revoke link** stop the old link at once, and so does archiving the key. The link also stops when the key expires. Only a hash of its secret is stored, so copy the link when you create it. The secret comes after the `#`, which browsers do not send when they open the page.
+
 ### Subscription only
 
 **Codex → Subscription only** uses an account only while its live subscription windows have allowance left, including accounts that also have purchased credits. Funnel checks before each execution, retry and WebSocket turn, skips exhausted or unverifiable accounts, and returns 429 when none qualify.
