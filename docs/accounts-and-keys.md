@@ -22,7 +22,9 @@ To use another Funnel as an upstream, enter the base URL its **Manage → Setup*
 
 If a Responses service accepts WebSocket connections, turn on **WebSockets** in Advanced settings. It needs streaming and is off until you turn it on. The Codex snippet under **Manage → Setup** then enables the WebSocket transport. Access and the daily cap are checked on every turn, including turns on a connection that is already open.
 
-**Manage → Upstream keys** adds, pauses and removes them. A connection always keeps at least one. Requests rotate through the active keys, and a client key can be limited to some of them. Upstream keys are stored only in the encrypted state and are never shown again. Custom providers have no quotas, sign-in or routing settings.
+To reach the service through a SOCKS5 proxy, enter its URL under **SOCKS5 proxy** in Advanced settings, for example `socks5h://user:password@host:1080`. Percent-encode special characters in the login. An upstream key can have its own proxy, which replaces the connection's for that key. The model list, HTTP and SSE requests and WebSockets all use it. The proxy resolves the service's hostname, with `socks5://` as well as `socks5h://`. If the proxy is down, refuses the login or does not connect within 15 seconds, the request fails and is never sent directly. The dashboard shows a saved proxy without its login. Save the field unchanged to keep the proxy and its login, or clear it to remove the proxy. Codex and Claude accounts cannot use a proxy yet.
+
+**Manage → Upstream keys** adds, edits, pauses and removes them. A connection always keeps at least one. Requests rotate through the active keys, and a client key can be limited to some of them. Upstream keys are stored only in the encrypted state and are never shown again. Custom providers have no quotas, sign-in or routing settings.
 
 Estimated cost uses OpenAI's published price when the model ID is a GPT model, including `openai/`-prefixed IDs. The service may charge something else. Other models are recorded as unpriced, and so is a request whose response reports no token usage. Chat Completions streams only report usage when the client sends `stream_options.include_usage`.
 
@@ -107,7 +109,3 @@ Claude resets use Claude's own endpoints through `api-call`, so a hub client can
 
 - `GET https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1` returns usage with the `cedar_ember` reset listing. A bearer that may not redeem gets usage without it.
 - `POST https://api.anthropic.com/api/organizations/{organization}/reset_rate_limits` with `{"program":"cedar_ember","grant_id":"…","request_id":"…"}` redeems the chosen grant and answers `{"result":"reset"}`, `already_used`, `not_limited` or `ineligible`. Any organization value works, because the funnel uses the account's own. Repeating a `request_id` returns the first answer without redeeming again.
-
-## SOCKS5 for custom providers
-
-Set a `socks5://` or `socks5h://` URL with a host and port under Advanced settings. An upstream key can override its connection's proxy. Leave the password field blank to keep the saved value, or explicitly clear it to restore inheritance. The dashboard returns an address without credentials. Discovery, HTTP, SSE and new Responses WebSocket connections use the configured proxy; a failed proxy does not fall back to direct access. Reconnect open sockets after changing settings. Native OAuth connections are outside this change.

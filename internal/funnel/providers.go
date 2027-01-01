@@ -27,7 +27,6 @@ type Quota struct {
 	ResetsAt  *time.Time `json:"resetsAt"`
 }
 type Account struct {
-	ProxyAddress string        `json:"proxyAddress,omitempty"`
 	ID           string        `json:"id"`
 	Name         string        `json:"name"`
 	Email        string        `json:"email"`
@@ -38,6 +37,8 @@ type Account struct {
 	QuotaError   string        `json:"quotaError,omitempty"`
 	ResetCredits *ResetCredits `json:"resetCredits,omitempty"`
 	Billing      *Billing      `json:"billing,omitempty"`
+	// Set only on an upstream key with its own proxy, without its login.
+	ProxyAddress string `json:"proxyAddress,omitempty"`
 }
 type ResetCredits struct {
 	Items      []ResetCredit `json:"items,omitempty"`
@@ -569,6 +570,10 @@ func (a *App) authorizeProvider(provider, id, value, model string, reserve bool,
 			if account == nil {
 				status = 503
 				message = "Assigned account unavailable."
+				return fmt.Errorf("denied")
+			}
+			if socket != nil && (account.APIKey != socket.CustomAccounts[0].APIKey || customProxyURL(conn, *account) != customProxyURL(*socket, socket.CustomAccounts[0])) {
+				status, message = 403, "Upstream key or proxy changed. Reconnect the WebSocket."
 				return fmt.Errorf("denied")
 			}
 			// Listing models names no model and is answered without the upstream.

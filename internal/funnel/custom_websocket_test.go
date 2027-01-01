@@ -243,6 +243,16 @@ func TestCustomWebsocketFreshPolicy(t *testing.T) {
 			c.BaseURL += "/changed"
 			d.Connections[c.ID] = c
 		}, 403},
+		"proxy changed": {func(d *diskState) {
+			c := d.Connections["custom-test"]
+			c.ProxyURL = "socks5://127.0.0.1:1"
+			d.Connections[c.ID] = c
+		}, 403},
+		"upstream key replaced": {func(d *diskState) {
+			c := d.Connections["custom-test"]
+			c.CustomAccounts[0].APIKey = "upstream-test-token-new"
+			d.Connections[c.ID] = c
+		}, 403},
 		"WS disabled": {func(d *diskState) {
 			c := d.Connections["custom-test"]
 			c.SupportsWebSockets = false

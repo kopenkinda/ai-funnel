@@ -1,87 +1,99 @@
 package funnel
 
 import (
+	"cmp"
+	"context"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/proxy"
 )
 
-func validateProxy(value string) error {
-	if value == "" {
-		return nil
-	}
-	parsed, err := url.Parse(value)
-	if err != nil || (parsed.Scheme != "socks5" && parsed.Scheme != "socks5h") || parsed.Hostname() == "" || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Path != "" || len(value) > 2048 {
-		return fmt.Errorf("Supply a SOCKS5 URL with a host and port.")
-	}
-	port, err := strconv.Atoi(parsed.Port())
-	if err != nil || port < 1 || port > 65535 {
-		return fmt.Errorf("Supply a valid SOCKS5 port.")
-	}
-	if parsed.User != nil {
-		password, _ := parsed.User.Password()
-		if len(parsed.User.Username()) > 255 || len(password) > 255 {
-			return fmt.Errorf("SOCKS5 credentials must be 255 bytes or fewer.")
-		}
-	}
-	return nil
+// customProxyURL returns the SOCKS5 proxy an upstream key's requests use, or
+// empty for a direct connection. The key's own proxy replaces the connection's.
+func customProxyURL(conn Connection, account CustomAccount) string {
+	return cmp.Or(account.ProxyURL, conn.ProxyURL)
 }
 
-func publicProxy(value string) string {
-	parsed, err := url.Parse(value)
-	if err != nil || value == "" {
+// dialThroughProxy opens upstream connections through a SOCKS5 proxy, which
+// also resolves the upstream's hostname. Every failure is a failed dial, so
+// nothing falls back to a direct connection. The timeout covers the SOCKS
+// handshake too: a proxy such as ssh -D accepts connections while its own link
+// is down and then never answers.
+func dialThroughProxy(proxyURL string) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		parsed, err := url.Parse(proxyURL)
+		if err != nil {
+			return nil, err
+		}
+		dialer, err := proxy.FromURL(parsed, &net.Dialer{})
+		if err != nil {
+			return nil, err
+		}
+		return dialer.(proxy.ContextDialer).DialContext(ctx, network, address)
+	}
+}
+
+// One client per proxy URL, so requests reuse its connections.
+var customProxyClients sync.Map
+
+func customClient(proxyURL string) *http.Client {
+	if proxyURL == "" {
+		return customHTTP
+	}
+	client, ok := customProxyClients.Load(proxyURL)
+	if !ok {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.Proxy, transport.DialContext = nil, dialThroughProxy(proxyURL)
+		client, _ = customProxyClients.LoadOrStore(proxyURL, &http.Client{Transport: transport, CheckRedirect: customHTTP.CheckRedirect})
+	}
+	return client.(*http.Client)
+}
+
+// publicProxy is the proxy address without its login.
+func publicProxy(proxyURL string) string {
+	parsed, err := url.Parse(proxyURL)
+	if err != nil {
 		return ""
 	}
 	parsed.User = nil
 	return parsed.String()
 }
 
-func customClient(conn Connection, account CustomAccount) (*http.Client, error) {
-	value := conn.ProxyURL
-	if account.ProxyURL != "" {
-		value = account.ProxyURL
+// setProxy applies a dashboard edit: nil keeps the saved proxy and an empty
+// value removes it. The dashboard only knows the address without its login, so
+// getting that back unchanged keeps the login too.
+func setProxy(saved, given *string) error {
+	if given == nil {
+		return nil
 	}
-	if value == "" {
-		return customHTTP, nil
+	value := strings.TrimSpace(*given)
+	if value == publicProxy(*saved) {
+		return nil
 	}
-	if err := validateProxy(value); err != nil {
-		return nil, err
-	}
-	parsed, _ := url.Parse(value)
-	var auth *proxy.Auth
-	if parsed.User != nil {
-		password, _ := parsed.User.Password()
-		auth = &proxy.Auth{User: parsed.User.Username(), Password: password}
-	}
-	dialer, err := proxy.SOCKS5("tcp", parsed.Host, auth, &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second})
-	if err != nil {
-		return nil, fmt.Errorf("Could not configure SOCKS5 proxy.")
-	}
-	contextDialer, ok := dialer.(proxy.ContextDialer)
-	if !ok {
-		return nil, fmt.Errorf("SOCKS5 proxy does not support cancellation.")
-	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	transport.DialContext = contextDialer.DialContext
-	return &http.Client{Transport: transport, CheckRedirect: customHTTP.CheckRedirect}, nil
-}
-
-func applyProxy(current *string, value *string, clear bool) error {
-	if clear {
-		*current = ""
-	} else if value != nil && strings.TrimSpace(*value) != "" {
-		candidate := strings.TrimSpace(*value)
-		if err := validateProxy(candidate); err != nil {
-			return err
+	if value != "" {
+		parsed, err := url.Parse(value)
+		if err != nil || len(value) > 2048 || (parsed.Scheme != "socks5" && parsed.Scheme != "socks5h") || parsed.Hostname() == "" || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+			return fmt.Errorf("Supply a proxy URL such as socks5h://user:password@host:1080. Percent-encode special characters in the login.")
 		}
-		*current = candidate
+		if port, err := strconv.Atoi(parsed.Port()); err != nil || port < 1 || port > 65535 {
+			return fmt.Errorf("Supply the proxy's port, such as socks5h://host:1080.")
+		}
+		if parsed.User != nil {
+			password, _ := parsed.User.Password()
+			if name := parsed.User.Username(); name == "" || len(name) > 255 || len(password) > 255 {
+				return fmt.Errorf("Supply a proxy username, and keep it and the password to 255 bytes each.")
+			}
+		}
 	}
+	*saved = value
 	return nil
 }

@@ -35,11 +35,10 @@ var customIdentifier = regexp.MustCompile(`^([A-Za-z_-][A-Za-z0-9_-]{0,63})?$`)
 // customSettings is what the dashboard may set on a custom connection.
 // Absent fields keep their value.
 type customSettings struct {
-	ProxyURL             *string   `json:"proxyUrl"`
-	ClearProxy           bool      `json:"clearProxy"`
 	Enabled              *bool     `json:"enabled"`
 	Name                 *string   `json:"name"`
 	BaseURL              *string   `json:"baseUrl"`
+	ProxyURL             *string   `json:"proxyUrl"`
 	WireAPI              *string   `json:"wireApi"`
 	Models               *[]string `json:"models"`
 	SupportsStreaming    *bool     `json:"supportsStreaming"`
@@ -62,7 +61,7 @@ func setIfGiven[T any](dst, src *T) {
 // apply sets the supplied fields and validates the result. Its errors are
 // shown in the dashboard.
 func (s customSettings) apply(conn *Connection) error {
-	if err := applyProxy(&conn.ProxyURL, s.ProxyURL, s.ClearProxy); err != nil {
+	if err := setProxy(&conn.ProxyURL, s.ProxyURL); err != nil {
 		return err
 	}
 	setIfGiven(&conn.Enabled, s.Enabled)
@@ -182,14 +181,7 @@ func customModels(ctx context.Context, conn Connection) ([]string, error) {
 	}
 	request.Header.Set("Authorization", "Bearer "+account.APIKey)
 	request.Header.Set("Accept", "application/json")
-	client, err := customClient(conn, *account)
-	if err != nil {
-		return nil, err
-	}
-	if client != customHTTP {
-		defer client.CloseIdleConnections()
-	}
-	response, err := client.Do(request)
+	response, err := customClient(customProxyURL(conn, *account)).Do(request)
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +238,7 @@ func (a *App) createCustomConnection(c *gin.Context, settings customSettings, ap
 	conn.CustomAccounts = []CustomAccount{account}
 	if len(conn.Models) == 0 {
 		if conn.Models, err = customModels(c.Request.Context(), conn); err != nil {
-			fail(c, 502, "Could not read the upstream model list. Check the base URL and upstream key, or enter the models under Advanced settings.")
+			fail(c, 502, "Could not read the upstream model list. Check the base URL, upstream key and any proxy, or enter the models under Advanced settings.")
 			return
 		}
 	}
@@ -331,7 +323,7 @@ func (a *App) customRoute(c *gin.Context, conn Connection, parts []string, m str
 		}
 		account, err := newCustomAccount(b.Name, b.APIKey)
 		if err == nil {
-			err = applyProxy(&account.ProxyURL, b.ProxyURL, false)
+			err = setProxy(&account.ProxyURL, b.ProxyURL)
 		}
 		if err != nil {
 			fail(c, 400, err.Error())
@@ -343,17 +335,16 @@ func (a *App) customRoute(c *gin.Context, conn Connection, parts []string, m str
 		})
 	case len(parts) == 2 && parts[0] == "accounts" && (m == "PATCH" || m == "DELETE"):
 		var b struct {
-			Enabled    *bool   `json:"enabled"`
-			Name       *string `json:"name"`
-			APIKey     *string `json:"apiKey"`
-			ProxyURL   *string `json:"proxyUrl"`
-			ClearProxy bool    `json:"clearProxy"`
+			Enabled  *bool   `json:"enabled"`
+			Name     *string `json:"name"`
+			APIKey   *string `json:"apiKey"`
+			ProxyURL *string `json:"proxyUrl"`
 		}
 		if m == "PATCH" {
 			if !decode(c, &b) {
 				return true
 			}
-			if b.Enabled == nil && b.Name == nil && b.APIKey == nil && b.ProxyURL == nil && !b.ClearProxy {
+			if b.Enabled == nil && b.Name == nil && b.APIKey == nil && b.ProxyURL == nil {
 				fail(c, 400, "Supply account settings.")
 				return true
 			}
@@ -366,9 +357,10 @@ func (a *App) customRoute(c *gin.Context, conn Connection, parts []string, m str
 				if m == "PATCH" {
 					setIfGiven(&account.Enabled, b.Enabled)
 					setIfGiven(&account.Name, b.Name)
-					if err := applyProxy(&account.ProxyURL, b.ProxyURL, b.ClearProxy); err != nil {
+					if err := setProxy(&account.ProxyURL, b.ProxyURL); err != nil {
 						return err
 					}
+					// Empty keeps the saved key, which the dashboard never sees.
 					if b.APIKey != nil && strings.TrimSpace(*b.APIKey) != "" {
 						account.APIKey = *b.APIKey
 					}
@@ -562,16 +554,7 @@ func (a *App) customProvider(c *gin.Context, conn Connection, grant Grant, keyID
 	}
 	// Only a request sent upstream is attributed to a key, even if sending fails.
 	entry.AccountID, entry.AccountName, entry.Plan = account.ID, account.Name, "Upstream key"
-	client, err := customClient(conn, account)
-	if err != nil {
-		entry.ErrorCode = "custom_proxy_transport"
-		fail(c, 502, "Could not configure the upstream proxy.")
-		return
-	}
-	if client != customHTTP {
-		defer client.CloseIdleConnections()
-	}
-	response, err := client.Do(request)
+	response, err := customClient(customProxyURL(conn, account)).Do(request)
 	if err != nil {
 		entry.ErrorCode = "custom_upstream_transport"
 		fail(c, 502, "Custom provider request failed.")

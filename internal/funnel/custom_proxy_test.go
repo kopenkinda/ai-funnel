@@ -1,10 +1,7 @@
 package funnel
 
 import (
-	"bufio"
-	"context"
-	"encoding/binary"
-	"fmt"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -12,132 +9,201 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
+	core "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
-func socksFixture(test *testing.T) (string, <-chan string) {
-	test.Helper()
+// socksFixture is a SOCKS5 server that wants a login and connects every
+// hostname to upstream, so a name only it can resolve still works. It returns
+// its URL and the hostnames it was asked for.
+func socksFixture(t *testing.T, upstream string) (string, <-chan string) {
+	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		test.Fatal(err)
+		t.Fatal(err)
 	}
-	test.Cleanup(func() { _ = listener.Close() })
-	hosts := make(chan string, 4)
+	t.Cleanup(func() { _ = listener.Close() })
+	hosts := make(chan string, 16)
+	serve := func(client net.Conn) {
+		defer client.Close()
+		read := func(n int) []byte {
+			b := make([]byte, n)
+			if _, err := io.ReadFull(client, b); err != nil {
+				return make([]byte, n)
+			}
+			return b
+		}
+		read(int(read(2)[1]))
+		_, _ = client.Write([]byte{5, 2})
+		user := string(read(int(read(2)[1])))
+		if password := string(read(int(read(1)[0]))); user != "fixture-user" || password != "fixture:p@ss" {
+			_, _ = client.Write([]byte{1, 1})
+			return
+		}
+		_, _ = client.Write([]byte{1, 0})
+		// Address type 3 is a hostname: the client did not resolve it.
+		if read(4)[3] != 3 {
+			return
+		}
+		host := string(read(int(read(1)[0])))
+		read(2)
+		hosts <- host
+		server, err := net.Dial("tcp", upstream)
+		if err != nil {
+			return
+		}
+		defer server.Close()
+		_, _ = client.Write([]byte{5, 0, 0, 1, 127, 0, 0, 1, 0, 80})
+		go func() { _, _ = io.Copy(server, client); _ = server.Close() }()
+		_, _ = io.Copy(client, server)
+	}
 	go func() {
 		for {
-			connection, err := listener.Accept()
+			client, err := listener.Accept()
 			if err != nil {
 				return
 			}
-			go func() {
-				defer connection.Close()
-				_ = connection.SetDeadline(time.Now().Add(5 * time.Second))
-				reader := bufio.NewReader(connection)
-				greeting := make([]byte, 2)
-				if _, err := io.ReadFull(reader, greeting); err != nil {
-					return
-				}
-				methods := make([]byte, int(greeting[1]))
-				if _, err := io.ReadFull(reader, methods); err != nil {
-					return
-				}
-				_, _ = connection.Write([]byte{5, 2})
-				if _, err := io.ReadFull(reader, greeting); err != nil {
-					return
-				}
-				username := make([]byte, int(greeting[1]))
-				if _, err := io.ReadFull(reader, username); err != nil {
-					return
-				}
-				passwordSize, err := reader.ReadByte()
-				if err != nil {
-					return
-				}
-				password := make([]byte, int(passwordSize))
-				if _, err := io.ReadFull(reader, password); err != nil {
-					return
-				}
-				if string(username) != "fixture-user" || string(password) != "fixture-password" {
-					_, _ = connection.Write([]byte{1, 1})
-					return
-				}
-				_, _ = connection.Write([]byte{1, 0})
-				header := make([]byte, 4)
-				if _, err := io.ReadFull(reader, header); err != nil || header[3] != 3 {
-					return
-				}
-				hostSize, err := reader.ReadByte()
-				if err != nil {
-					return
-				}
-				host := make([]byte, int(hostSize))
-				if _, err := io.ReadFull(reader, host); err != nil {
-					return
-				}
-				port := make([]byte, 2)
-				if _, err := io.ReadFull(reader, port); err != nil || binary.BigEndian.Uint16(port) != 80 {
-					return
-				}
-				hosts <- string(host)
-				_, _ = connection.Write([]byte{5, 0, 0, 1, 127, 0, 0, 1, 0, 80})
-				request, err := http.ReadRequest(reader)
-				if err != nil {
-					return
-				}
-				defer request.Body.Close()
-				payload, _ := io.ReadAll(request.Body)
-				body := `{"data":[{"id":"fixture-model"}]}`
-				contentType := "application/json"
-				if request.URL.Path == "/v1/responses" {
-					body = `{"model":"common","usage":{"total_tokens":12}}`
-					if strings.Contains(string(payload), `"stream":true`) {
-						contentType = "text/event-stream"
-						body = "data: {\"type\":\"response.completed\",\"response\":{\"model\":\"common\",\"usage\":{\"total_tokens\":12}}}\n\n"
-					}
-				}
-				_, _ = fmt.Fprintf(connection, "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", contentType, len(body), body)
-			}()
+			go serve(client)
 		}
 	}()
-	return "socks5h://fixture-user:fixture-password@" + listener.Addr().String(), hosts
+	return "socks5h://fixture-user:fixture%3Ap%40ss@" + listener.Addr().String(), hosts
 }
 
-func TestCustomSOCKSDiscoveryAccountOverrideAndRemoteDNS(test *testing.T) {
-	address, hosts := socksFixture(test)
-	connection := Connection{BaseURL: "http://upstream.invalid/v1", ProxyURL: address,
-		CustomAccounts: []CustomAccount{{ID: "account", APIKey: "secret", Enabled: true}}}
-	models, err := customModels(context.Background(), connection)
-	if err != nil || len(models) != 1 || models[0] != "fixture-model" {
-		test.Fatalf("SOCKS discovery: %v %v", models, err)
-	}
-	select {
-	case host := <-hosts:
-		if host != "upstream.invalid" {
-			test.Fatal(host)
+// Drives the dashboard and provider routes as the browser and a client do.
+func TestCustomProxy(t *testing.T) {
+	var requests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			_, _ = w.Write([]byte(`{"data":[{"id":"model-a"}]}`))
+			return
 		}
-	default:
-		test.Fatal("destination hostname was not passed to SOCKS")
+		_, _ = w.Write([]byte(`{"model":"model-a","usage":{"total_tokens":12}}`))
+	}))
+	defer upstream.Close()
+	address := strings.TrimPrefix(upstream.URL, "http://")
+	first, firstHosts := socksFixture(t, address)
+	second, secondHosts := socksFixture(t, address)
+	store, err := NewStore(t.TempDir(), "custom-proxy-test-dashboard")
+	if err != nil {
+		t.Fatal(err)
 	}
-	connection.ProxyURL = "socks5://127.0.0.1:1"
-	connection.CustomAccounts[0].ProxyURL = address
-	if _, err := customModels(context.Background(), connection); err != nil {
-		test.Fatalf("account did not override connector proxy: %v", err)
+	gin.SetMode(gin.TestMode)
+	a := &App{store: store, core: core.NewManager(store, nil, nil)}
+	call := func(method, path, token string, body any) (int, string) {
+		t.Helper()
+		payload, _ := json.Marshal(body)
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(method, path, strings.NewReader(string(payload)))
+		c.Request.Header.Set("Authorization", "Bearer "+token)
+		if strings.HasPrefix(path, "/api/") {
+			a.dashboard(c)
+		} else {
+			a.provider(c)
+		}
+		if strings.Contains(w.Body.String(), "fixture-user") || strings.Contains(w.Body.String(), "ss@") {
+			t.Fatalf("%s %s returned the proxy login: %s", method, path, w.Body)
+		}
+		return w.Code, w.Body.String()
 	}
-	connection.CustomAccounts[0].ProxyURL = strings.Replace(address, "fixture-password", "wrong-password", 1)
-	if _, err := customModels(context.Background(), connection); err == nil {
-		test.Fatal("invalid proxy credentials accepted")
+	dashboard := func(method, path string, body any, want int) string {
+		t.Helper()
+		status, text := call(method, "/api/connections"+path, "custom-proxy-test-dashboard", body)
+		if status != want {
+			t.Fatalf("%s %s: %d %s", method, path, status, text)
+		}
+		return text
 	}
-	if strings.Contains(publicProxy(address), "fixture-") {
-		test.Fatal("public proxy address exposed credentials")
+	send := func(want int) {
+		t.Helper()
+		before := requests.Load()
+		status, body := call("POST", "/providers/custom/"+onlyConnection(store).ID+"/v1/responses", "client-test-token", gin.H{"model": "model-a"})
+		if status != want || (want != 200 && requests.Load() != before) {
+			t.Fatalf("request: %d, %d upstream requests, %s", status, requests.Load()-before, body)
+		}
+	}
+	through := func(hosts <-chan string, want string) {
+		t.Helper()
+		select {
+		case host := <-hosts:
+			if host != want {
+				t.Fatalf("proxy was asked for %q", host)
+			}
+		default:
+			t.Fatal("the request did not use the expected proxy")
+		}
+	}
+
+	dashboard("POST", "", gin.H{"provider": "custom", "baseUrl": "http://upstream.invalid/v1", "apiKey": "sk-upstream", "proxyUrl": first}, 201)
+	through(firstHosts, "upstream.invalid")
+	conn := onlyConnection(store)
+	if err := store.change(func(d *diskState) error {
+		d.Keys["client"] = Key{ID: "client", Hash: digest("client-test-token"), Enabled: true, Grants: []Grant{{ConnectionID: conn.ID}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	path, account := "/"+conn.ID, "/"+conn.ID+"/accounts/"+conn.CustomAccounts[0].ID
+	send(200)
+
+	// The dashboard sends back the address it was shown, which has no login.
+	dashboard("PATCH", path, gin.H{"name": "Renamed", "proxyUrl": publicProxy(first)}, 200)
+	if got := onlyConnection(store).ProxyURL; got != first {
+		t.Fatalf("an unchanged proxy lost its login: %q", got)
+	}
+
+	// The key's own proxy replaces the connection's. Clearing it goes back.
+	dashboard("PATCH", account, gin.H{"proxyUrl": second}, 200)
+	send(200)
+	through(secondHosts, "upstream.invalid")
+
+	// The upstream is reachable directly, and must still not be.
+	dashboard("PATCH", path, gin.H{"baseUrl": upstream.URL + "/v1", "proxyUrl": "socks5://127.0.0.1:1"}, 200)
+	dashboard("PATCH", account, gin.H{"proxyUrl": strings.Replace(second, "fixture%3A", "wrong", 1)}, 200)
+	send(502)
+	dashboard("PATCH", account, gin.H{"proxyUrl": ""}, 200)
+	send(502)
+	dashboard("PATCH", path, gin.H{"proxyUrl": ""}, 200)
+	send(200)
+
+	for _, bad := range []string{"http://host:1080", "host:1080", "socks5://host", "socks5://host:99999", "socks5://:fixture-user@host:1080", "socks5://fixture-user:a/b@host:1080"} {
+		dashboard("PATCH", path, gin.H{"proxyUrl": bad}, 400)
 	}
 }
 
-func TestCustomSOCKSFailureNeverFallsBackDirect(test *testing.T) {
-	var directCalls atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) { directCalls.Add(1) }))
-	defer upstream.Close()
-	connection := Connection{BaseURL: upstream.URL, ProxyURL: "socks5://127.0.0.1:1", CustomAccounts: []CustomAccount{{APIKey: "secret", Enabled: true}}}
-	if _, err := customModels(context.Background(), connection); err == nil || directCalls.Load() != 0 {
-		test.Fatalf("failed proxy fell back to direct: %v, calls %d", err, directCalls.Load())
+func onlyConnection(s *Store) Connection {
+	for _, conn := range s.read().Connections {
+		if conn.isCustom() {
+			return conn
+		}
+	}
+	return Connection{}
+}
+
+func TestCustomWebsocketProxy(t *testing.T) {
+	f := newCustomWSFixture(t, nil)
+	var hosts <-chan string
+	f.edit(t, func(d *diskState) {
+		c := d.Connections["custom-test"]
+		c.ProxyURL, hosts = socksFixture(t, strings.TrimSuffix(strings.TrimPrefix(c.BaseURL, "http://"), "/api"))
+		c.BaseURL = "http://upstream.invalid/api"
+		d.Connections[c.ID] = c
+	})
+	ws := f.dial(t)
+	customWSSend(t, ws, `{"type":"response.create","model":"model-a","input":[]}`)
+	customWSRead(t, ws, "response.completed", 0)
+	if host := <-hosts; host != "upstream.invalid" {
+		t.Fatalf("proxy was asked for %q", host)
+	}
+	f.edit(t, func(d *diskState) {
+		c := d.Connections["custom-test"]
+		c.ProxyURL = "socks5://127.0.0.1:1"
+		d.Connections[c.ID] = c
+	})
+	if _, response, err := websocket.DefaultDialer.Dial(f.url, http.Header{"Authorization": {"Bearer client-test-token"}}); err == nil || response == nil || response.StatusCode != 502 || f.upgrades.Load() != 1 {
+		t.Fatalf("a dead proxy did not refuse the socket: %v", err)
 	}
 }
