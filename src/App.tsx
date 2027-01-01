@@ -150,7 +150,9 @@ function Dashboard({ tab }: { tab: Tab }) {
     name: string;
   } | null>(null);
 
-  // The latest load replaces one still running, whose data may be older.
+  // The latest load replaces one still running, whose data may be older. It
+  // rejects so an open dialog can show the error too. The timeout keeps one
+  // stuck request from ending the polls.
   const reload = async () => {
     loading.current?.abort();
     const load = new AbortController();
@@ -163,7 +165,9 @@ function Dashboard({ tab }: { tab: Tab }) {
       setState(await api<State>("/state", "GET", undefined, load.signal));
       setLoadError("");
     } catch (e) {
-      if (loading.current === load) setLoadError((e as Error).message);
+      if (loading.current !== load) return;
+      setLoadError((e as Error).message);
+      throw e;
     } finally {
       clearTimeout(timeout);
       if (loading.current === load) loading.current = null;
@@ -177,17 +181,18 @@ function Dashboard({ tab }: { tab: Tab }) {
         setAuthenticated(false);
       });
   }, []);
+  const load = () => void reload().catch(() => {});
   useEffect(() => {
     if (!authenticated) return;
-    void reload();
+    load();
     const timer = setInterval(() => {
-      if (!loading.current) void reload();
+      if (!loading.current) load();
     }, 30000);
     return () => {
       clearInterval(timer);
-      const load = loading.current;
+      const running = loading.current;
       loading.current = null;
-      load?.abort();
+      running?.abort();
     };
   }, [authenticated]);
   if (authenticated === false)
@@ -213,7 +218,7 @@ function Dashboard({ tab }: { tab: Tab }) {
               variant="outline"
               onClick={() => {
                 setLoadError("");
-                void reload();
+                load();
               }}
             >
               Retry
@@ -254,7 +259,7 @@ function Dashboard({ tab }: { tab: Tab }) {
     setError("");
     try {
       await task();
-      await reload();
+      await reload().catch(() => {});
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -291,6 +296,7 @@ function Dashboard({ tab }: { tab: Tab }) {
             () => {
               setAuthenticated(false);
               setState(null);
+              setLoadError("");
             },
             (e) => setError(e.message),
           );
