@@ -612,6 +612,13 @@ func (a *App) authorizeProvider(provider, id, value, model string, reserve bool,
 			message = "Daily request limit reached. Resets at midnight UTC."
 			return fmt.Errorf("denied")
 		}
+		// Listing models and opening a WebSocket name no model and use nothing.
+		if model != "" {
+			if code, text := d.checkBudget(k, provider, model, now()); code != 0 {
+				status, message = code, text
+				return fmt.Errorf("denied")
+			}
+		}
 		if expected != nil && !reflect.DeepEqual(*expected, grant) {
 			status = 403
 			message = "Account access changed. Reconnect the WebSocket."

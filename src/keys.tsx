@@ -9,6 +9,7 @@ import {
   Key01Icon,
 } from "@hugeicons/core-free-icons";
 import type {
+  Budget,
   DailyUsage,
   PublicConnection,
   PublicKey,
@@ -16,13 +17,14 @@ import type {
   Subscription,
   UsageTotals,
 } from "./types";
-import { providerNames } from "./types";
+import { budgetPeriods, providerNames } from "./types";
 import { api, relative } from "./api";
 import { KeyForm } from "./forms";
 import { PrivateText } from "./privacy";
 import { CopyButton, ErrorMessage, ProviderIcon } from "./ui";
 import {
   compact,
+  money,
   usageCostLabel,
   UsageMetrics,
   withEstimates,
@@ -277,6 +279,12 @@ export function KeyManager({
               </dd>
             </div>
           </dl>
+          {selected.budget && selected.recent && (
+            <KeyBudget
+              budget={selected.budget}
+              used={selected.recent[selected.budget.period]}
+            />
+          )}
           <Tabs
             value={pane}
             onValueChange={(value) => setPane(value as string)}
@@ -329,6 +337,65 @@ export function KeyManager({
             </EmptyTitle>
           </EmptyHeader>
         </Empty>
+      )}
+    </section>
+  );
+}
+
+// Shows how full the budget is. Both limits apply, so each gets a bar.
+function KeyBudget({
+  budget,
+  used,
+}: {
+  budget: Budget;
+  used: { usd: number; tokens: number; unpriced: number };
+}) {
+  const limits = [
+    budget.usd && { used: used.usd, limit: budget.usd, format: money },
+    budget.tokens && {
+      used: used.tokens,
+      limit: budget.tokens,
+      format: (n: number) => `${compact(n)} tokens`,
+    },
+  ].filter((v) => !!v);
+  return (
+    <section
+      aria-label="Budget"
+      className="flex flex-col gap-3 px-5 pb-6 sm:px-7"
+    >
+      {limits.map(({ used, limit, format }) => {
+        const share = Math.min(100, (used / limit) * 100);
+        const text = `${format(used)} of ${format(limit)}`;
+        return (
+          <div key={text} className="flex flex-col gap-2 text-sm">
+            <div className="flex justify-between gap-4 tabular-nums">
+              <span>
+                <span className="text-muted-foreground">
+                  {budgetPeriods[budget.period]}
+                </span>{" "}
+                {text}
+              </span>
+              {share === 100 && (
+                <span className="font-medium text-destructive">
+                  Budget used up
+                </span>
+              )}
+            </div>
+            <Progress
+              value={share}
+              tone={share === 100 ? "destructive" : "default"}
+              aria-label="Budget used"
+              aria-valuetext={text}
+              className="[&_[data-slot=progress-track]]:h-1.5"
+            />
+          </div>
+        );
+      })}
+      {!!budget.usd && used.unpriced > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {used.unpriced} unpriced{" "}
+          {used.unpriced === 1 ? "request" : "requests"} not counted.
+        </p>
       )}
     </section>
   );

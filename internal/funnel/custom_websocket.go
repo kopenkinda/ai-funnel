@@ -102,7 +102,7 @@ func customWebsocketError(conn *websocket.Conn, status int, message string) erro
 	case 403:
 		kind = "permission_error"
 	case 429:
-		kind = "rate_limit_error"
+		kind = keyLimitType
 	default:
 		if status >= 500 {
 			kind = "api_error"

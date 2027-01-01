@@ -16,7 +16,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// keyLimitType is the error type that makes Codex stop instead of retrying.
+const keyLimitType = "usage_limit_reached"
+
 func fail(c *gin.Context, status int, message string) {
+	path := c.Request.URL.Path
+	anthropic := strings.Contains(path, "/claude/") || strings.Contains(path, "/anthropic/") || strings.HasPrefix(path, "/providers/v1/messages")
 	typ := "invalid_request_error"
 	if status == 401 {
 		typ = "authentication_error"
@@ -26,12 +31,19 @@ func fail(c *gin.Context, status int, message string) {
 	}
 	if status == 429 {
 		typ = "rate_limit_error"
+		if strings.HasPrefix(path, "/providers/") {
+			// The key reached a limit of its own, so retrying soon is pointless.
+			c.Header("X-Should-Retry", "false")
+			if !anthropic {
+				typ = keyLimitType
+			}
+		}
 	}
 	if status >= 500 {
 		typ = "api_error"
 	}
 	body := gin.H{"error": gin.H{"type": typ, "message": message}}
-	if strings.Contains(c.Request.URL.Path, "/claude/") || strings.Contains(c.Request.URL.Path, "/anthropic/") || strings.HasPrefix(c.Request.URL.Path, "/providers/v1/messages") {
+	if anthropic {
 		body["type"] = "error"
 	}
 	c.JSON(status, body)
@@ -555,6 +567,10 @@ func (a *App) state(c *gin.Context) {
 	for _, k := range d.Keys {
 		k = k.public()
 		k.RequestsToday = d.Usage[usageID(k.ID)]
+		k.Recent = map[string]PeriodUsage{}
+		for _, period := range budgetPeriods {
+			k.Recent[period] = d.periodUsage(k.ID, period, now())
+		}
 		keys = append(keys, k)
 	}
 	sort.Slice(keys, func(i, j int) bool { return keys[i].CreatedAt.Before(keys[j].CreatedAt) })

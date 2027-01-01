@@ -226,6 +226,12 @@ func TestCustomWebsocketFreshPolicy(t *testing.T) {
 	}{
 		"key paused": {func(d *diskState) { k := d.Keys["client"]; k.Enabled = false; d.Keys[k.ID] = k }, 401},
 		"daily cap":  {func(d *diskState) { k := d.Keys["client"]; limit := 1; k.DailyLimit = &limit; d.Keys[k.ID] = k }, 429},
+		"budget": {func(d *diskState) {
+			k := d.Keys["client"]
+			tokens := int64(15)
+			k.Budget = &Budget{Period: "day", Tokens: &tokens}
+			d.Keys[k.ID] = k
+		}, 429},
 		"model grant": {func(d *diskState) {
 			k := d.Keys["client"]
 			k.Grants[0].Models = []string{"model-b"}

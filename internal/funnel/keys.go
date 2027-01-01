@@ -102,6 +102,9 @@ func requestBodyLimitMessage(limit int64) string {
 }
 
 func validateKey(k Key, connections map[string]Connection, accounts map[string]string) error {
+	if !k.Budget.valid() {
+		return fmt.Errorf("Supply a budget period of day, week or month, and a cost or token limit above zero.")
+	}
 	if k.MaxRequestBodyMiB != nil && (*k.MaxRequestBodyMiB < 1 || *k.MaxRequestBodyMiB > maxProviderBodyBytes>>20) {
 		return fmt.Errorf("Request size limit must be a whole number from 1 to %d MiB, or empty for the server default.", maxProviderBodyBytes>>20)
 	}
@@ -151,13 +154,14 @@ func (a *App) updateKey(c *gin.Context, id string) {
 		ExpiresAt         json.RawMessage `json:"expiresAt"`
 		DailyLimit        json.RawMessage `json:"dailyLimit"`
 		MaxRequestBodyMiB json.RawMessage `json:"maxRequestBodyMiB"`
+		Budget            json.RawMessage `json:"budget"`
 		HubResets         *bool           `json:"hubResets"`
 		HubEmails         *bool           `json:"hubEmails"`
 	}
 	if !decode(c, &b) {
 		return
 	}
-	if b.Enabled == nil && b.Archived == nil && b.Name == nil && b.Grants == nil && b.ExpiresAt == nil && b.DailyLimit == nil && b.MaxRequestBodyMiB == nil && b.HubResets == nil && b.HubEmails == nil {
+	if b.Enabled == nil && b.Archived == nil && b.Name == nil && b.Grants == nil && b.ExpiresAt == nil && b.DailyLimit == nil && b.MaxRequestBodyMiB == nil && b.Budget == nil && b.HubResets == nil && b.HubEmails == nil {
 		fail(c, 400, "Supply key settings to update.")
 		return
 	}
@@ -208,6 +212,12 @@ func (a *App) updateKey(c *gin.Context, id string) {
 			}
 			k.MaxRequestBodyMiB = limit
 		}
+		if b.Budget != nil {
+			k.Budget = nil
+			if err := json.Unmarshal(b.Budget, &k.Budget); err != nil {
+				return fmt.Errorf("Supply a valid budget, or null for none.")
+			}
+		}
 		if b.Archived != nil {
 			if *b.Archived {
 				if k.ArchivedAt == nil {
@@ -223,7 +233,7 @@ func (a *App) updateKey(c *gin.Context, id string) {
 			}
 		}
 		// A pause remains available even after an assigned connection was removed.
-		if b.Name != nil || b.Grants != nil || b.ExpiresAt != nil || b.DailyLimit != nil || b.MaxRequestBodyMiB != nil {
+		if b.Name != nil || b.Grants != nil || b.ExpiresAt != nil || b.DailyLimit != nil || b.MaxRequestBodyMiB != nil || b.Budget != nil {
 			if err := validateKey(k, d.Connections, accounts); err != nil {
 				return err
 			}
@@ -252,6 +262,7 @@ func (a *App) createKey(c *gin.Context) {
 		ExpiresAt         *time.Time `json:"expiresAt"`
 		DailyLimit        *int       `json:"dailyLimit"`
 		MaxRequestBodyMiB *int       `json:"maxRequestBodyMiB"`
+		Budget            *Budget    `json:"budget"`
 	}
 	if !decode(c, &b) {
 		return
@@ -267,7 +278,7 @@ func (a *App) createKey(c *gin.Context) {
 		fail(c, 400, "Supply a valid existing key.")
 		return
 	}
-	k := Key{ID: token()[:24], Name: b.Name, Hash: digest(value), Prefix: value[:min(8, len(value)/2)], Enabled: true, ExpiresAt: b.ExpiresAt, DailyLimit: b.DailyLimit, MaxRequestBodyMiB: b.MaxRequestBodyMiB, Grants: b.Grants, Imported: b.Existing != "", CreatedAt: now()}
+	k := Key{ID: token()[:24], Name: b.Name, Hash: digest(value), Prefix: value[:min(8, len(value)/2)], Enabled: true, ExpiresAt: b.ExpiresAt, DailyLimit: b.DailyLimit, MaxRequestBodyMiB: b.MaxRequestBodyMiB, Budget: b.Budget, Grants: b.Grants, Imported: b.Existing != "", CreatedAt: now()}
 	if err := validateKey(k, a.store.read().Connections, a.accountProviders()); err != nil {
 		fail(c, 400, err.Error())
 		return
