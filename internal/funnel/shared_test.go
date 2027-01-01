@@ -88,6 +88,16 @@ func TestSharedURLRouting(t *testing.T) {
 	// The key's own model limit decides too.
 	grant(Grant{ConnectionID: "older", Models: []string{"older-only"}}, all[0], Grant{ConnectionID: "chat", Models: []string{"chat-only"}})
 	route("responses", "both", 200, `"newer"`)
+	// One connection that can't be used must not hide the others' models.
+	if err := store.change(func(d *diskState) error {
+		d.Connections["claude"] = Connection{ID: "claude", Provider: "claude", Enabled: true}
+		k := d.Keys["client"]
+		k.Grants = append(k.Grants, Grant{ConnectionID: "claude", AccountIDs: []string{"removed"}})
+		d.Keys["client"] = k
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	status, body := call("GET", "models", "", false)
 	var list struct{ Data []struct{ ID string } }
 	if _ = json.Unmarshal([]byte(body), &list); status != 200 || len(list.Data) != 3 || list.Data[0].ID != "chat-only" {

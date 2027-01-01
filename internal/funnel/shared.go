@@ -104,9 +104,17 @@ func (a *App) sharedModels(c *gin.Context, value string) {
 	started := time.Now()
 	d := a.store.read()
 	key, _ := d.keyByValue(value)
+	accounts := a.accountProviders()
 	conns := slices.DeleteFunc(d.sortedConnections(), func(conn Connection) bool {
 		grant, granted := key.grant(conn.ID)
-		return !granted || !conn.Enabled || conn.isCustom() && pickCustomAccount(conn, grant.AccountIDs) == nil
+		if !granted || !conn.Enabled {
+			return true
+		}
+		if conn.isCustom() {
+			return pickCustomAccount(conn, grant.AccountIDs) == nil
+		}
+		// authorizeProvider refuses a grant that still names a removed account.
+		return slices.ContainsFunc(grant.AccountIDs, func(id string) bool { return accounts[id] != conn.Provider })
 	})
 	// One connection stands for the list in the key's checks and its activity.
 	var first Connection
