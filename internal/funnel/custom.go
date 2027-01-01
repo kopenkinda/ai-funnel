@@ -505,10 +505,7 @@ func (a *App) customProvider(c *gin.Context, conn Connection, grant Grant, keyID
 		return
 	}
 	var b struct {
-		Stream        bool `json:"stream"`
-		StreamOptions struct {
-			IncludeUsage bool `json:"include_usage"`
-		} `json:"stream_options"`
+		Stream bool `json:"stream"`
 	}
 	_ = json.Unmarshal(body, &b)
 	if b.Stream && !conn.SupportsStreaming {
@@ -521,9 +518,13 @@ func (a *App) customProvider(c *gin.Context, conn Connection, grant Grant, keyID
 	}
 	// Without this option the upstream reports no usage, and the budget would
 	// never fill up.
-	if b.Stream && conn.WireAPI == customWireChat && !b.StreamOptions.IncludeUsage && a.store.read().Keys[keyID].Budget != nil {
-		fail(c, 400, "This key has a budget, so streamed requests must set stream_options.include_usage to true.")
-		return
+	if b.Stream && conn.WireAPI == customWireChat && a.store.read().Keys[keyID].Budget != nil {
+		var fields map[string]any
+		_ = json.Unmarshal(body, &fields)
+		if object(fields["stream_options"])["include_usage"] != true {
+			fail(c, 400, "This key has a budget, so streamed requests must set stream_options.include_usage to true.")
+			return
+		}
 	}
 	// No overall timeout: a long stream ends when the client or upstream does.
 	request, err := http.NewRequestWithContext(c.Request.Context(), "POST", conn.BaseURL+strings.TrimPrefix(path, "/v1"), bytes.NewReader(body))

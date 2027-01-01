@@ -201,7 +201,7 @@ func (a *App) customWebsocket(c *gin.Context, conn Connection, keyID string) {
 			case pending != nil:
 				status, message = 409, "Wait for the current response to finish."
 			default:
-				fresh, _, _, status, message = a.authorizeProvider("custom", conn.ID, bearer(c.Request), model, true, nil, &conn)
+				fresh, _, _, status, message = a.authorizeProvider("custom", conn.ID, bearer(c.Request), model, requestTier("custom", body), true, nil, &conn)
 				if status != 200 {
 					a.logRequest(RequestLog{ID: token()[:24], At: now(), ConnectionID: conn.ID, KeyID: keyID,
 						Provider: "custom", Model: model, Transport: "WS", Status: status, ErrorCode: "access_denied"})

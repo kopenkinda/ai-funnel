@@ -617,7 +617,8 @@ func TestEmbeddedService(t *testing.T) {
 		send()
 		read("response.completed")
 		send()
-		read("Daily request limit")
+		// The type makes Codex stop instead of retrying.
+		read(`"type":"usage_limit_reached"`)
 		endpoint := ""
 		for id, k := range store.read().Keys {
 			if k.Hash == digest(clientKey) {

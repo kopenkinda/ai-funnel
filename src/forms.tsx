@@ -693,8 +693,8 @@ export function KeyForm({
               <Input
                 id={`${formId}-budget-usd`}
                 type="number"
-                min="0.01"
-                step="0.01"
+                min="0"
+                step="any"
                 placeholder="No limit"
                 value={budgetUSD}
                 onChange={(e) => setBudgetUSD(e.target.value)}
@@ -708,7 +708,7 @@ export function KeyForm({
               <Input
                 id={`${formId}-budget-tokens`}
                 type="number"
-                min="0.001"
+                min="0"
                 step="any"
                 placeholder="No limit"
                 value={budgetTokens}

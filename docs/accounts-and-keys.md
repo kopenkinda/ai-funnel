@@ -84,7 +84,7 @@ The budget is compared with the usage Funnel already records, so a new budget in
 
 - Usage is recorded when a request ends. Requests already running finish, so a key can go over by what was running at the time.
 - Cost is the estimated API price, at the upper end where it is a range, and not what your subscription charges. For a request that reported no usage, its [estimate](usage-and-activity.md#requests-with-no-reported-usage) counts.
-- A cost budget refuses models without a known price, because they could run without limit. Give the key a token budget for those.
+- A cost budget refuses models and service tiers without a known price, because they could run without limit. Give the key a token budget for those.
 - Cached input counts as tokens.
 - On a custom Chat Completions provider, streamed requests have to set `stream_options.include_usage`, or nothing would be counted.
 - A request that ends without reporting its usage, such as one the client cancels, may not be counted.

@@ -89,6 +89,8 @@ func TestKeyBudget(t *testing.T) {
 	chat(`{"model":"llama"}`, 429, "1500000 tokens a month")
 	set(&Budget{Period: "day", USD: &usd})
 	chat(`{"model":"llama"}`, 403, "price of llama is unknown")
+	chat(`{"model":"gpt-5.6-sol","service_tier":"scale"}`, 403, "with scale service")
+	chat(`{"model":"gpt-5.6-sol","service_tier":"flex"}`, 429, "$1.00 a day")
 	set(nil)
 	chat(`{"model":"llama"}`, 200, "usage")
 }

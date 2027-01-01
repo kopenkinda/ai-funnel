@@ -39,7 +39,12 @@ func (p *websocketAccess) Authenticate(ctx context.Context, r *http.Request) (*s
 	if err != nil || json.Unmarshal(body, &payload) != nil || payload.Model == "" {
 		return nil, sdkaccess.NewDeniedError("Supply a model in the JSON request.", 400)
 	}
-	_, _, keyID, status, message := p.app.authorizeProvider(policy.connection.Provider, policy.connection.ID, bearer(r), payload.Model, true, &policy.grant, nil)
+	_, _, keyID, status, message := p.app.authorizeProvider(policy.connection.Provider, policy.connection.ID, bearer(r), payload.Model, requestTier(policy.connection.Provider, body), true, &policy.grant, nil)
+	if status == 429 {
+		// The SDK sends a JSON message on as the error itself.
+		limit, _ := json.Marshal(gin.H{"error": gin.H{"type": keyLimitType, "message": message}})
+		message = string(limit)
+	}
 	// A duplex upstream socket can forward turns without re-entering the selector.
 	// Recheck the bound account here before the SDK sends each subsequent turn.
 	if status == 200 && policy.selected != nil {

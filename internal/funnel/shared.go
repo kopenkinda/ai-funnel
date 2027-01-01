@@ -121,7 +121,7 @@ func (a *App) sharedModels(c *gin.Context, value string) {
 	if len(conns) > 0 {
 		first = conns[0]
 	}
-	_, _, keyID, status, message := a.authorizeProvider(first.Provider, first.ID, value, "", true, nil, nil)
+	_, _, keyID, status, message := a.authorizeProvider(first.Provider, first.ID, value, "", "", true, nil, nil)
 	entry := RequestLog{ID: token()[:24], At: now(), ConnectionID: first.ID, Provider: first.Provider, KeyID: keyID, Transport: "HTTP"}
 	defer func() {
 		if keyID != "" {

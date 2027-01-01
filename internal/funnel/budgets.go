@@ -1,6 +1,7 @@
 package funnel
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"time"
@@ -61,13 +62,30 @@ func (d *diskState) periodUsage(keyID, period string, at time.Time) PeriodUsage 
 	return used
 }
 
+// requestTier returns the service tier a request asks for, which sets its
+// price. Claude calls its faster tier a speed.
+func requestTier(provider string, body []byte) string {
+	var b struct {
+		ServiceTier string `json:"service_tier"`
+		Speed       string `json:"speed"`
+	}
+	_ = json.Unmarshal(body, &b)
+	if provider == "claude" {
+		return b.Speed
+	}
+	return b.ServiceTier
+}
+
 // checkBudget returns the error for a request the key's budget does not allow.
-func (d *diskState) checkBudget(k Key, provider, model string, at time.Time) (status int, message string) {
+func (d *diskState) checkBudget(k Key, provider, model, tier string, at time.Time) (status int, message string) {
 	b := k.Budget
 	if b == nil {
 		return 0, ""
 	}
-	if b.USD != nil && !estimateCost(provider, model, "", Tokens{}, at).Priced {
+	if b.USD != nil && !estimateCost(provider, model, tier, Tokens{}, at).Priced {
+		if tier != "" {
+			model += " with " + tier + " service"
+		}
 		return 403, fmt.Sprintf("This key has a cost budget, and the price of %s is unknown. Use another model, or give the key a token budget.", model)
 	}
 	used, limit := d.periodUsage(k.ID, b.Period, at), ""
