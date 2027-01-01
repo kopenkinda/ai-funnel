@@ -2,6 +2,8 @@ package funnel
 
 import (
 	"cmp"
+	"encoding/json"
+	"fmt"
 	"slices"
 	"time"
 
@@ -32,19 +34,29 @@ func (k Key) grant(connectionID string) (Grant, bool) {
 	return k.Grants[i], true
 }
 
-// grantedModels lists the connection's models that the grant allows, with the
-// provider's display names where it has them.
-func (a *App) grantedModels(c *gin.Context, conn Connection, grant Grant) ([]string, map[string]string, error) {
-	models, names := conn.Models, map[string]string{}
-	if !conn.isCustom() {
-		var err error
-		if models, names, err = a.providerModels(c.Request.Context(), conn.Provider, grant.AccountIDs); err != nil {
-			return nil, nil, err
+// offers reports whether a connection is the place for a model. For Codex that
+// is the SDK's fixed catalog, not the models of its active accounts: those
+// disappear while accounts are paused, which would send Codex work to a custom
+// provider that lists the same model.
+func (a *App) offers(c *gin.Context, conn Connection, model string) (bool, error) {
+	if conn.isCustom() || a.engine == nil {
+		return contains(conn.Models, model), nil
+	}
+	w := a.managementCall(c.Request.Context(), "GET", "/routing/model-definitions/"+conn.Provider, "")
+	var data struct {
+		Models []struct {
+			ID string `json:"id"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil || len(data.Models) == 0 {
+		return false, fmt.Errorf("provider model catalog unavailable")
+	}
+	for _, m := range data.Models {
+		if m.ID == model {
+			return true, nil
 		}
 	}
-	return slices.DeleteFunc(slices.Clone(models), func(id string) bool {
-		return grant.Models != nil && !contains(grant.Models, id)
-	}), names, nil
+	return false, nil
 }
 
 // sharedConnection picks the connection for a request. authorizeProvider then
@@ -71,12 +83,14 @@ func (a *App) sharedConnection(c *gin.Context, value, path, model string, isWS b
 	}
 	if len(serving) > 1 {
 		for _, conn := range serving {
-			grant, _ := key.grant(conn.ID)
-			models, _, err := a.grantedModels(c, conn, grant)
+			if grant, _ := key.grant(conn.ID); grant.Models != nil && !contains(grant.Models, model) {
+				continue
+			}
+			offered, err := a.offers(c, conn, model)
 			if err != nil {
 				return Connection{}, 502, "Provider model catalog unavailable."
 			}
-			if contains(models, model) {
+			if offered {
 				return conn, 200, ""
 			}
 		}
@@ -91,8 +105,8 @@ func (a *App) sharedModels(c *gin.Context, value string) {
 	d := a.store.read()
 	key, _ := d.keyByValue(value)
 	conns := slices.DeleteFunc(d.sortedConnections(), func(conn Connection) bool {
-		_, granted := key.grant(conn.ID)
-		return !granted || !conn.Enabled
+		grant, granted := key.grant(conn.ID)
+		return !granted || !conn.Enabled || conn.isCustom() && pickCustomAccount(conn, grant.AccountIDs) == nil
 	})
 	// One connection stands for the list in the key's checks and its activity.
 	var first Connection
@@ -100,25 +114,31 @@ func (a *App) sharedModels(c *gin.Context, value string) {
 		first = conns[0]
 	}
 	_, _, keyID, status, message := a.authorizeProvider(first.Provider, first.ID, value, "", true, nil, nil)
-	entry := RequestLog{ID: token()[:24], At: now(), ConnectionID: first.ID, Provider: first.Provider, KeyID: keyID, Status: status, Transport: "HTTP"}
-	if status != 200 {
+	entry := RequestLog{ID: token()[:24], At: now(), ConnectionID: first.ID, Provider: first.Provider, KeyID: keyID, Transport: "HTTP"}
+	defer func() {
 		if keyID != "" {
-			entry.ErrorCode = "access_denied"
+			entry.Status, entry.DurationMs = c.Writer.Status(), time.Since(started).Milliseconds()
 			a.logRequest(entry)
 		}
+	}()
+	if status != 200 {
+		entry.ErrorCode = "access_denied"
 		fail(c, status, message)
 		return
 	}
 	rows, seen := []gin.H{}, map[string]bool{}
 	for _, conn := range conns {
 		grant, _ := key.grant(conn.ID)
-		models, names, err := a.grantedModels(c, conn, grant)
-		if err != nil {
-			fail(c, 502, "Provider model catalog unavailable.")
-			return
+		models, names := conn.Models, map[string]string{}
+		if !conn.isCustom() {
+			var err error
+			if models, names, err = a.providerModels(c.Request.Context(), conn.Provider, grant.AccountIDs); err != nil {
+				fail(c, 502, "Provider model catalog unavailable.")
+				return
+			}
 		}
 		for _, id := range models {
-			if !seen[id] {
+			if !seen[id] && (grant.Models == nil || contains(grant.Models, id)) {
 				seen[id] = true
 				rows = append(rows, gin.H{"id": id, "object": "model", "type": "model", "display_name": cmp.Or(names[id], id)})
 			}
@@ -126,6 +146,4 @@ func (a *App) sharedModels(c *gin.Context, value string) {
 	}
 	c.JSON(200, gin.H{"object": "list", "data": rows, "has_more": false, "first_id": nil, "last_id": nil})
 	entry.Tokens, entry.Cost = modelDiscoveryUsage()
-	entry.DurationMs = time.Since(started).Milliseconds()
-	a.logRequest(entry)
 }

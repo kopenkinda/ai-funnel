@@ -6,7 +6,7 @@ Each provider keeps its native request and response format. Paths are relative t
 
 `/providers/v1` reaches every connection the client key allows. Set Claude Code's base URL to `/providers`, because it adds `/v1` itself.
 
-The request decides the connection. Messages requests go to Claude, and Chat Completions requests to a custom provider that serves them. Responses requests go to Codex or to a custom provider with that API, whichever lists the model. When several list it, Codex comes first, then custom providers from oldest to newest, as on the Connections page. To use another one, limit the key's models or use that connection's own URL.
+The request decides the connection. Messages requests go to Claude, and Chat Completions requests to a custom provider that serves them. Responses requests go to Codex for the models Codex offers, and otherwise to the custom provider with that API that lists the model. When several list it, the oldest connection comes first, as on the Connections page. To use another one, limit the key's models or use that connection's own URL.
 
 A request never moves to another provider because one is paused, busy or out of quota. It gets the same error as on the connection's own URL, so a custom provider can't start charging for work your subscription would have done.
 
