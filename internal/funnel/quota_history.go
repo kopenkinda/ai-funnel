@@ -82,7 +82,8 @@ func (s QuotaSeries) record(q Quota, at time.Time) QuotaSeries {
 	}
 	s.Points = append(s.Points, [2]float64{float64(at.Unix()), math.Round(*q.Remaining*10) / 10})
 	keep, fine := at.Add(-quotaKeep).Unix(), at.Add(-quotaFine).Unix()
-	points := s.Points[:0]
+	// The saved state still refers to the old points.
+	points := make([][2]float64, 0, len(s.Points))
 	for _, p := range s.Points {
 		t := int64(p[0])
 		if t < keep {

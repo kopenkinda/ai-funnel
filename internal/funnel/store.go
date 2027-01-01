@@ -9,8 +9,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -150,11 +152,14 @@ type diskState struct {
 	QuotaHistory map[string]QuotaHistory `json:"quotaHistory,omitempty"`
 }
 type Store struct {
-	mu     sync.Mutex
-	dir    string
-	cipher cipher.AEAD
-	state  diskState
-	Admin  string
+	// writing lets one change run at a time. mu only guards the state itself,
+	// so reads never wait for a save.
+	writing sync.Mutex
+	mu      sync.Mutex
+	dir     string
+	cipher  cipher.AEAD
+	state   diskState
+	Admin   string
 	// Codex refresh receipts. Holding them here keeps the SDK from writing
 	// rotated tokens to plaintext files under the auth directory.
 	refreshMu sync.Mutex
@@ -330,43 +335,62 @@ func NewStore(dir, admin string) (*Store, error) {
 	}
 	return s, nil
 }
+
+// read returns the saved state without copying it, so callers must not modify
+// anything it refers to. Every change saves a new state instead.
 func (s *Store) read() diskState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	b, _ := json.Marshal(s.state)
-	var d diskState
-	_ = json.Unmarshal(b, &d)
-	return d
+	return s.state
 }
 
-// routingInputs avoids copying the whole state for every account selection.
+// clone returns a state that a change can edit. The collections that grow with
+// use hold plain values, or values that are only ever replaced, so copying
+// their top level is enough. JSON copies the rest.
+func (d diskState) clone() (diskState, error) {
+	rest := d
+	rest.Requests, rest.Daily, rest.Hourly, rest.KeyDaily, rest.KeyHourly, rest.QuotaHistory = nil, nil, nil, nil, nil, nil
+	var out diskState
+	b, e := json.Marshal(rest)
+	if e == nil {
+		e = json.Unmarshal(b, &out)
+	}
+	out.Requests = slices.Clone(d.Requests)
+	out.Daily, out.Hourly = maps.Clone(d.Daily), maps.Clone(d.Hourly)
+	out.KeyDaily, out.KeyHourly = maps.Clone(d.KeyDaily), maps.Clone(d.KeyHourly)
+	out.QuotaHistory = maps.Clone(d.QuotaHistory)
+	return out, e
+}
+
 func (s *Store) routingInputs(provider string, ids []string) (Routing, map[string]Snapshot) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	d := s.read()
 	snaps := make(map[string]Snapshot, len(ids))
 	for _, id := range ids {
-		if snap, ok := s.state.Snapshots[id]; ok {
+		if snap, ok := d.Snapshots[id]; ok {
 			snaps[id] = Snapshot{Plan: snap.Plan, PlanTier: snap.PlanTier, Quotas: append([]Quota(nil), snap.Quotas...), At: snap.At}
 		}
 	}
-	return s.state.Settings.routing(provider), snaps
+	return d.Settings.routing(provider), snaps
 }
+
+// change saves an edited copy of the state. Readers see it once it is on disk,
+// and a failed change leaves nothing behind.
 func (s *Store) change(fn func(*diskState) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	backup, _ := json.Marshal(s.state)
-	if e := fn(&s.state); e != nil {
-		_ = json.Unmarshal(backup, &s.state)
+	s.writing.Lock()
+	defer s.writing.Unlock()
+	next, e := s.read().clone()
+	if e != nil {
 		return e
 	}
-	b, e := json.Marshal(s.state)
+	if e = fn(&next); e != nil {
+		return e
+	}
+	b, e := json.Marshal(next)
 	if e != nil {
-		_ = json.Unmarshal(backup, &s.state)
 		return e
 	}
 	nonce := make([]byte, s.cipher.NonceSize())
 	if _, e = rand.Read(nonce); e != nil {
-		_ = json.Unmarshal(backup, &s.state)
 		return e
 	}
 	b = s.cipher.Seal(nonce, nonce, b, nil)
@@ -388,8 +412,10 @@ func (s *Store) change(fn func(*diskState) error) error {
 		}
 	}
 
-	if e != nil {
-		_ = json.Unmarshal(backup, &s.state)
+	if e == nil {
+		s.mu.Lock()
+		s.state = next
+		s.mu.Unlock()
 	}
 	return e
 }
@@ -420,7 +446,11 @@ func adoptAccount(old, auth *core.Auth) {
 
 // The SDK uses this store for both OAuth login and refresh. No plaintext token files are created.
 func (s *Store) List(context.Context) ([]*core.Auth, error) {
-	d := s.read()
+	// The SDK keeps and edits the accounts it gets.
+	d, e := s.read().clone()
+	if e != nil {
+		return nil, e
+	}
 	out := make([]*core.Auth, 0, len(d.Auths))
 	for _, a := range d.Auths {
 		defaultTransport(a)
