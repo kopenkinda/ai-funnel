@@ -11,10 +11,7 @@ require (
 	github.com/joho/godotenv v1.5.1
 	github.com/klauspost/compress v1.20.5
 	github.com/router-for-me/CLIProxyAPI/v8 v8.1.35
-	github.com/srwiley/oksvg v0.1.0
-	github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592
 	golang.org/x/crypto v0.61.0
-	golang.org/x/image v0.0.0-20211028202545-6944b10bf410
 	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.51.0
 )

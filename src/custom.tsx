@@ -44,6 +44,7 @@ import {
   FieldLabel,
   FieldLegend,
   FieldSet,
+  FieldTitle,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
@@ -382,7 +383,7 @@ function CustomConnectionForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [iconBusy, setIconBusy] = useState(false);
-  const [refreshedIconUrl, setRefreshedIconUrl] = useState<string>();
+  const [iconUrl, setIconUrl] = useState(c?.iconUrl);
   const [wireApi, setWireApi] = useState(c?.wireApi ?? "responses");
   const [streaming, setStreaming] = useState(c?.supportsStreaming ?? true);
   const [nonStreaming, setNonStreaming] = useState(
@@ -420,6 +421,22 @@ function CustomConnectionForm({
       setError((e as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+  async function findIcon(id: string) {
+    setIconBusy(true);
+    setError("");
+    try {
+      const saved = await api<PublicConnection>(
+        `/connections/${id}/icon`,
+        "POST",
+      );
+      setIconUrl(saved.iconUrl);
+      await onSaved();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setIconBusy(false);
     }
   }
   const input = (
@@ -468,33 +485,23 @@ function CustomConnectionForm({
           )}
           {c && (
             <Field>
-              <FieldLabel>Connection icon</FieldLabel>
+              <FieldTitle>Icon</FieldTitle>
               <div className="flex items-center gap-3">
-                <ProviderIcon
-                  provider="custom"
-                  iconUrl={refreshedIconUrl ?? c.iconUrl}
-                />
+                <ProviderIcon provider="custom" iconUrl={iconUrl} />
                 <Button
                   type="button"
                   variant="outline"
+                  size="sm"
                   disabled={iconBusy || busy}
-                  onClick={() => {
-                    setIconBusy(true);
-                    setError("");
-                    void api(`/connections/${c.id}/icon`, "POST")
-                      .then(() => {
-                        setRefreshedIconUrl(
-                          `/api/connections/${c.id}/icon?refresh=${crypto.randomUUID()}`,
-                        );
-                      })
-                      .then(onSaved)
-                      .catch((error: Error) => setError(error.message))
-                      .finally(() => setIconBusy(false));
-                  }}
+                  onClick={() => void findIcon(c.id)}
                 >
-                  {iconBusy && <Spinner />}Refresh icon
+                  {iconBusy && <Spinner data-icon="inline-start" />}
+                  {iconUrl ? "Refresh icon" : "Find icon"}
                 </Button>
               </div>
+              <FieldDescription>
+                Read from the service's own website.
+              </FieldDescription>
             </Field>
           )}
           <Collapsible className="group/advanced flex flex-col gap-6">

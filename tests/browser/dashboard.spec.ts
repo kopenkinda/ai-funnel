@@ -1711,6 +1711,9 @@ test("a custom provider can be added, edited and removed", async ({ page }) => {
 
   // Saving with Advanced settings closed keeps what they hold.
   await card.getByRole("button", { name: "Edit" }).click();
+  // An address is not a website, so the lookup fails and the form stays open.
+  await dialog.getByRole("button", { name: "Find icon" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("No icon found");
   await dialog.getByLabel("Name", { exact: true }).fill("Local models");
   await dialog.getByRole("button", { name: "Save" }).click();
   const renamed = custom.getByRole("region", {
@@ -1790,6 +1793,7 @@ test("usage lists each custom provider and its upstream keys", async ({
           {
             ...common,
             id: "custom-remote",
+            iconUrl: "/providers/claude.svg",
             name: "Remote funnel",
             enabled: true,
             baseUrl: "https://remote.example.com/providers/codex/codex/v1",
@@ -1804,6 +1808,7 @@ test("usage lists each custom provider and its upstream keys", async ({
           {
             ...common,
             id: "custom-local",
+            iconUrl: "/missing-icon",
             name: "Local gateway",
             enabled: false,
             baseUrl: "https://local.example.com/v1",
@@ -1843,6 +1848,12 @@ test("usage lists each custom provider and its upstream keys", async ({
   await expect(row(remote, "Unused key")).toContainText("$0.00");
   const local = page.getByRole("region", { name: "Local gateway usage" });
   await expect(local).toContainText("Paused");
+  // The service's own icon shows. One that does not load gives way to ours.
+  await expect(
+    remote.locator('img[src="/providers/claude.svg"]'),
+  ).toBeVisible();
+  await expect(local.locator("img")).toHaveCount(0);
+  await expect(local.locator("svg").first()).toBeVisible();
   await expect(row(local, "Primary upstream key")).toContainText(
     "1 request · 3K tokens",
   );

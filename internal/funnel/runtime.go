@@ -168,9 +168,6 @@ func contains(items []string, v string) bool {
 }
 
 type App struct {
-	AutoFetchIcons     bool
-	GoogleIconFallback bool
-
 	usageOwner string
 	resetMu    sync.Mutex
 	store      *Store

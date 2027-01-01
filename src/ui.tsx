@@ -30,12 +30,12 @@ export function ProviderIcon({
   small?: boolean;
   className?: string;
 }) {
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [failedUrl, setFailedUrl] = useState<string>();
   return (
     <span
       aria-hidden="true"
       className={cn(
-        "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[8px]",
+        "inline-flex shrink-0 items-center justify-center",
         small ? "size-5" : "size-7",
         className,
       )}
@@ -44,7 +44,7 @@ export function ProviderIcon({
         <img
           src={iconUrl}
           alt=""
-          className="size-full object-contain"
+          className="size-full rounded-[22%] object-contain"
           onError={() => setFailedUrl(iconUrl)}
         />
       ) : provider === "custom" ? (

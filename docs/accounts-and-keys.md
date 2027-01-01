@@ -16,6 +16,8 @@ Gemini, Vertex AI, Grok and the other CLIProxyAPI providers appear under **Unsup
 
 **Connections → Add custom provider** connects an OpenAI-compatible service. Enter its base URL and an upstream key, the credential that service issued you. The model list is read from the service's `/models` endpoint; if it has none, list the models under **Advanced settings**. The refresh button on the card reads the list again.
 
+A custom provider shows a generic link icon. **Edit → Find icon** replaces it with the one from the service's own website. The server makes the lookup when you press the button: it asks the base URL's host and its main domain over HTTPS, such as `api.example.com` and `example.com`, and follows the icon links and redirects it finds there. It sends no upstream key, refuses private network addresses and uses no icon service. If nothing is found, the current icon stays. Changing the base URL to another host removes the icon.
+
 To use another Funnel as an upstream, enter the base URL its **Manage → Setup** tab shows and a client key from that Funnel. Both Codex URLs work, `/providers/codex/codex/v1` and `/providers/codex/codex/backend-api/codex`, as does another custom provider's URL. Only the model list is read from it. That Funnel's accounts, quotas and limits do not appear here.
 
 **Advanced settings** also choose the API the connection serves (Responses or Chat Completions), turn off streaming or non-streaming requests the service rejects, and set the values used in the generated client configs.
@@ -107,12 +109,3 @@ Claude resets use Claude's own endpoints through `api-call`, so a hub client can
 
 - `GET https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1` returns usage with the `cedar_ember` reset listing. A bearer that may not redeem gets usage without it.
 - `POST https://api.anthropic.com/api/organizations/{organization}/reset_rate_limits` with `{"program":"cedar_ember","grant_id":"…","request_id":"…"}` redeems the chosen grant and answers `{"result":"reset"}`, `already_used`, `not_limited` or `ineligible`. Any organization value works, because the funnel uses the account's own. Repeating a `request_id` returns the first answer without redeeming again.
-
-## Custom connection icons
-
-Use **Refresh icon** in the connection editor to look up an icon over HTTPS. The server checks the public host and its registrable domain without sending your API key. The dashboard serves a cached PNG in Usage, Activity, connection forms and key settings. A failed refresh keeps the previous image.
-
-Two independent server options are off by default:
-
-- `AUTO_FETCH_ICONS=1` starts a background lookup when you create a custom connection. Existing connections are not scanned.
-- `GOOGLE_ICON_FALLBACK=1` allows manual and automatic lookups to try Google S2 only after direct lookup fails. This discloses the hostname and potentially the registrable domain to Google, not the base URL path, query or credentials.
