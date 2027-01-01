@@ -77,6 +77,8 @@ Repeat step 2 for every account you want in the pool. Imports apply immediately 
 export AI_FUNNEL_KEY='sk-af-...'
 ```
 
+`https://funnel.example.com/providers/v1` works for everything the key can use, and the model in each request picks the connection. Claude Code takes the same URL without `/v1`. The URLs below each use one connection. See [client API](docs/client-api.md#one-url-for-everything-a-key-can-use) for how the two differ.
+
 ### Codex
 
 Add to `~/.codex/config.toml`:

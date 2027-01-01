@@ -989,6 +989,28 @@ func TestEmbeddedService(t *testing.T) {
 			t.Fatal("cross-provider routing was allowed")
 		}
 	})
+	t.Run("the shared URL picks the connection from the API and model", func(t *testing.T) {
+		grants := `[{"connectionId":"codex","accountIds":null,"models":null},{"connectionId":"claude","accountIds":null,"models":null}]`
+		status, b := request("POST", "/api/keys", admin, `{"name":"Shared","grants":`+grants+`}`)
+		var created struct{ Token string }
+		if _ = json.Unmarshal(b, &created); status != 201 {
+			t.Fatalf("key: %d %s", status, b)
+		}
+		if status, b = request("POST", "/providers/v1/responses", created.Token, payload); status != 200 {
+			t.Fatalf("Codex: %d %s", status, b)
+		}
+		var list struct{ Data []struct{ ID string } }
+		if status, b = request("GET", "/providers/v1/models", created.Token, ""); json.Unmarshal(b, &list) != nil || status != 200 || !strings.Contains(string(b), `"`+model+`"`) || !strings.HasPrefix(list.Data[0].ID, "claude-") {
+			t.Fatalf("models: %d %s", status, b)
+		}
+		claudeModel := list.Data[0].ID
+		if status, b = request("POST", "/providers/v1/messages", created.Token, `{"model":"`+claudeModel+`","max_tokens":16,"messages":[{"role":"user","content":"test"}]}`); status != 200 {
+			t.Fatalf("Claude: %d %s", status, b)
+		}
+		if status, _ = request("GET", "/providers/v1/models", admin, ""); status != 401 {
+			t.Fatalf("unknown key: %d", status)
+		}
+	})
 	t.Run("key edits preserve credentials and immediately change access", func(t *testing.T) {
 		clientKey := makeKey("null")
 		var before Key

@@ -8,7 +8,7 @@ The owner selected the embedded Go service on 29 October 2026 and removed the co
 
 ## Required behavior
 
-- Separate provider URLs preserve native formats, errors, tool calls, and HTTP streaming. No silent cross-provider fallback.
+- Separate provider URLs preserve native formats, errors, tool calls, and HTTP streaming. No silent cross-provider fallback. One shared URL can also serve every connection a key allows: the request's API and model decide the connection, never its availability.
 - Account selection, model access, key expiry, pause, and request caps are owned by this service. Every SDK selection and retry remains within the key's provider and account grant.
 - OAuth login and refresh are handled by the embedded CLIProxyAPI SDK, pinned to v8.1.35. Credentials persist in an encrypted local store.
 - Custom providers bypass the SDK. Request bodies pass through unchanged to the upstream's Responses or Chat Completions API, rotating through the connection's upstream keys, with no format translation and no retry. They have no quotas, sign-in or routing settings.

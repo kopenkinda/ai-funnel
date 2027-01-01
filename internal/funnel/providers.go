@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -343,21 +344,36 @@ func allowedPath(p, path, method string) bool {
 	}
 	return false
 }
+
+// provider serves client requests to one connection's URL, or to the shared
+// URL, where the request decides the connection; see shared.go.
 func (a *App) provider(c *gin.Context) {
-	parts := strings.SplitN(strings.TrimPrefix(c.Request.URL.Path, "/providers/"), "/", 3)
-	if len(parts) != 3 {
-		fail(c, 404, "Provider not found.")
-		return
+	var provider, id string
+	path, shared := strings.CutPrefix(c.Request.URL.Path, "/providers/v1/")
+	if path = "/v1/" + path; !shared {
+		parts := strings.SplitN(strings.TrimPrefix(c.Request.URL.Path, "/providers/"), "/", 3)
+		if len(parts) != 3 {
+			fail(c, 404, "Provider not found.")
+			return
+		}
+		provider, id, path = parts[0], parts[1], "/"+parts[2]
 	}
-	provider, id, path := parts[0], parts[1], "/"+parts[2]
 	isWS := websocket.IsWebSocketUpgrade(c.Request) && c.Request.Method == "GET" &&
 		((provider == "codex" && (path == "/v1/responses" || path == "/backend-api/codex/responses")) ||
-			(provider == "custom" && path == "/v1/responses"))
-	if !isWS && !allowedPath(provider, path, c.Request.Method) {
+			((provider == "custom" || shared) && path == "/v1/responses"))
+	allowed := allowedPath(provider, path, c.Request.Method)
+	if shared {
+		allowed = slices.ContainsFunc([]string{"codex", "claude", "custom"}, func(p string) bool { return allowedPath(p, path, c.Request.Method) })
+	}
+	if !isWS && !allowed {
 		fail(c, 404, "Provider route not available.")
 		return
 	}
 	value := bearer(c.Request)
+	if shared && !isWS && c.Request.Method == "GET" {
+		a.sharedModels(c, value)
+		return
+	}
 	var body []byte
 	model := ""
 	if c.Request.Method == "POST" {
@@ -388,10 +404,18 @@ func (a *App) provider(c *gin.Context) {
 			return
 		}
 		model = b.Model
-		if provider == "custom" && !plainPolicyFields(body) {
+		if (provider == "custom" || shared) && !plainPolicyFields(body) {
 			fail(c, 400, "Supply the model and stream fields once each, in lower case.")
 			return
 		}
+	}
+	if shared {
+		picked, status, message := a.sharedConnection(c, value, path, model, isWS)
+		if status != 200 {
+			fail(c, status, message)
+			return
+		}
+		provider, id = picked.Provider, picked.ID
 	}
 	conn, grant, keyID, status, message := a.authorizeProvider(provider, id, value, model, !isWS, nil, nil)
 	if status != 200 {
@@ -503,15 +527,11 @@ func (a *App) RefreshAll(ctx context.Context) {
 // WebSocket passes what it opened with: the grant for the SDK's providers,
 // which must be unchanged, or the connection for a custom one.
 func (a *App) authorizeProvider(provider, id, value, model string, reserve bool, expected *Grant, socket *Connection) (conn Connection, grant Grant, keyID string, status int, message string) {
-	for _, k := range a.store.read().Keys {
-		if value != "" && k.Hash == digest(value) {
-			keyID = k.ID
-			break
-		}
-	}
-	if keyID == "" {
+	client, known := a.store.read().keyByValue(value)
+	if !known {
 		return conn, grant, keyID, 401, "Supply a valid client key."
 	}
+	keyID = client.ID
 	authProviders := a.accountProviders()
 	err := a.store.change(func(d *diskState) error {
 		k, ok := d.Keys[keyID]
