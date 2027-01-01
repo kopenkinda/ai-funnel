@@ -65,15 +65,13 @@ func (d *diskState) periodUsage(keyID, period string, at time.Time) PeriodUsage 
 // requestTier returns the service tier a request asks for, which sets its
 // price. Claude calls its faster tier a speed.
 func requestTier(provider string, body []byte) string {
-	var b struct {
-		ServiceTier string `json:"service_tier"`
-		Speed       string `json:"speed"`
-	}
-	_ = json.Unmarshal(body, &b)
+	// A map keeps field names exact, as upstreams read them.
+	var fields map[string]any
+	_ = json.Unmarshal(body, &fields)
 	if provider == "claude" {
-		return b.Speed
+		return str(fields["speed"])
 	}
-	return b.ServiceTier
+	return str(fields["service_tier"])
 }
 
 // checkBudget returns the error for a request the key's budget does not allow.
