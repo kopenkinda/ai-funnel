@@ -109,6 +109,23 @@ func TestIconLookupStaysOffPrivateNetworks(t *testing.T) {
 			t.Errorf("%s: %v", address, err)
 		}
 	}
+}
+
+func TestIconRedirects(t *testing.T) {
+	// Go's client sets the header itself, so the request goes through it.
+	client := *iconHTTP
+	client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "api.example.com" {
+			return &http.Response{StatusCode: 302, Header: http.Header{"Location": {"https://cdn.example.net/icon.png"}}, Body: http.NoBody, Request: r}, nil
+		}
+		if r.Referer() != "" {
+			t.Errorf("redirect told %s about %s", r.URL.Host, r.Referer())
+		}
+		return &http.Response{StatusCode: 200, Body: http.NoBody, Request: r}, nil
+	})
+	if _, final, err := fetchIconResource(context.Background(), &client, "https://api.example.com/favicon.ico"); err != nil || final.Host != "cdn.example.net" {
+		t.Fatalf("redirect: %v %v", final, err)
+	}
 	request, _ := http.NewRequest("GET", "http://example.com/icon.png", nil)
 	if iconHTTP.CheckRedirect(request, nil) == nil {
 		t.Error("followed a redirect to plain HTTP")

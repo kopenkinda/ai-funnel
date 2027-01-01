@@ -40,6 +40,8 @@ var iconHTTP = &http.Client{
 		if r.URL.Scheme != "https" || len(via) > 4 {
 			return fmt.Errorf("icon redirect rejected")
 		}
+		// Go adds the previous URL, which would tell another site this host.
+		r.Header.Del("Referer")
 		return nil
 	},
 }
@@ -144,8 +146,8 @@ func fetchIconResource(ctx context.Context, client *http.Client, address string)
 // have an opaque background, so they are readable in both themes.
 func iconLinks(page []byte, base *url.URL) []string {
 	type candidate struct {
-		address string
-		size    int
+		href string
+		size int
 	}
 	var found []candidate
 	tokenizer := html.NewTokenizer(bytes.NewReader(page))
@@ -160,8 +162,7 @@ func iconLinks(page []byte, base *url.URL) []string {
 		}
 		rel := strings.Fields(strings.ToLower(attributes["rel"]))
 		touch := contains(rel, "apple-touch-icon")
-		address, err := base.Parse(attributes["href"])
-		if err != nil || attributes["href"] == "" || (!touch && !contains(rel, "icon")) {
+		if attributes["href"] == "" || (!touch && !contains(rel, "icon")) {
 			continue
 		}
 		size := 0
@@ -169,12 +170,14 @@ func iconLinks(page []byte, base *url.URL) []string {
 		if touch {
 			size += 1 << 20
 		}
-		found = append(found, candidate{address.String(), size})
+		found = append(found, candidate{attributes["href"], size})
 	}
 	slices.SortStableFunc(found, func(a, b candidate) int { return cmp.Compare(b.size, a.size) })
 	var links []string
 	for _, c := range found[:min(len(found), 6)] {
-		links = append(links, c.address)
+		if address, err := base.Parse(c.href); err == nil {
+			links = append(links, address.String())
+		}
 	}
 	return links
 }

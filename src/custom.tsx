@@ -500,7 +500,7 @@ function CustomConnectionForm({
                 </Button>
               </div>
               <FieldDescription>
-                Read from the service's own website.
+                Read from the website of the saved base URL.
               </FieldDescription>
             </Field>
           )}
