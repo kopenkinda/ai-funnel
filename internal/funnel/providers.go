@@ -444,7 +444,7 @@ func (a *App) provider(c *gin.Context) {
 		}
 		provider, id = picked.Provider, picked.ID
 	}
-	conn, grant, keyID, status, message := a.authorizeProvider(provider, id, value, model, !isWS, nil, nil)
+	conn, grant, keyID, status, message := a.authorizeProvider(provider, id, value, model, requestTier(provider, body), !isWS, nil, nil)
 	if status != 200 {
 		if keyID != "" {
 			transport := "HTTP"
@@ -553,7 +553,7 @@ func (a *App) RefreshAll(ctx context.Context) {
 // and, with reserve, counts it against the daily cap. A turn on an open
 // WebSocket passes what it opened with: the grant for the SDK's providers,
 // which must be unchanged, or the connection for a custom one.
-func (a *App) authorizeProvider(provider, id, value, model string, reserve bool, expected *Grant, socket *Connection) (conn Connection, grant Grant, keyID string, status int, message string) {
+func (a *App) authorizeProvider(provider, id, value, model, tier string, reserve bool, expected *Grant, socket *Connection) (conn Connection, grant Grant, keyID string, status int, message string) {
 	client, known := a.store.read().keyByValue(value)
 	if !known {
 		return conn, grant, keyID, 401, "Supply a valid client key."
@@ -642,6 +642,13 @@ func (a *App) authorizeProvider(provider, id, value, model string, reserve bool,
 			status = 429
 			message = "Daily request limit reached. Resets at midnight UTC."
 			return fmt.Errorf("denied")
+		}
+		// Listing models and opening a WebSocket name no model and use nothing.
+		if model != "" {
+			if code, text := d.checkBudget(k, provider, model, tier, now()); code != 0 {
+				status, message = code, text
+				return fmt.Errorf("denied")
+			}
 		}
 		if expected != nil && !reflect.DeepEqual(*expected, grant) {
 			status = 403

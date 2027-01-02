@@ -6,9 +6,12 @@ import {
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import {
+  budgetPeriods,
   providerNames,
   routingStrategies,
   type Account,
+  type Budget,
+  type BudgetPeriod,
   type Grant,
   type Provider,
   type PublicConnection,
@@ -38,6 +41,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { DialogFooter } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AccountsPanel } from "./billing.tsx";
+import { compact, money } from "./metrics.tsx";
 import { CustomAccountsPanel, customSnippets, wireApiName } from "./custom.tsx";
 import { Spinner } from "@/components/ui/spinner";
 import { Badge } from "@/components/ui/badge";
@@ -370,6 +374,27 @@ export function KeyForm({
   const [requestBodyLimit, setRequestBodyLimit] = useState(
     String(clientKey?.maxRequestBodyMiB ?? ""),
   );
+  const [budgetPeriod, setBudgetPeriod] = useState<BudgetPeriod>(
+    clientKey?.budget?.period ?? "month",
+  );
+  const [budgetUSD, setBudgetUSD] = useState(
+    String(clientKey?.budget?.usd ?? ""),
+  );
+  // Budgets run to billions of tokens, so the field counts millions.
+  const [budgetTokens, setBudgetTokens] = useState(
+    clientKey?.budget?.tokens ? String(clientKey.budget.tokens / 1e6) : "",
+  );
+  const budget: Budget | null =
+    budgetUSD || budgetTokens
+      ? {
+          period: budgetPeriod,
+          ...(budgetUSD && { usd: Number(budgetUSD) }),
+          ...(budgetTokens && {
+            tokens: Math.round(Number(budgetTokens) * 1e6),
+          }),
+        }
+      : null;
+  const recent = clientKey?.recent?.[budgetPeriod];
   const [expiresAt, setExpiresAt] = useState(
     clientKey?.expiresAt?.slice(0, 10) ?? "",
   );
@@ -404,6 +429,7 @@ export function KeyForm({
         maxRequestBodyMiB: data.maxRequestBodyMiB
           ? Number(data.maxRequestBodyMiB)
           : null,
+        budget,
         ...(clientKey &&
         data.expiresAt === (clientKey.expiresAt?.slice(0, 10) ?? "")
           ? {}
@@ -504,6 +530,9 @@ export function KeyForm({
     dailyLimit !== String(clientKey.dailyLimit ?? "") ||
     requestBodyLimit !== String(clientKey.maxRequestBodyMiB ?? "") ||
     expiresAt !== (clientKey.expiresAt?.slice(0, 10) ?? "") ||
+    budget?.usd !== clientKey.budget?.usd ||
+    budget?.tokens !== clientKey.budget?.tokens ||
+    (budget && budget.period !== clientKey.budget?.period) ||
     JSON.stringify(grants) !== JSON.stringify(clientKey.grants);
   const Footer = inline ? "div" : DialogFooter;
   const rowLayout = inline
@@ -624,6 +653,71 @@ export function KeyForm({
             />
           </Field>
         </FieldGroup>
+        <FieldSet>
+          <FieldLegend variant="label">Budget</FieldLegend>
+          <FieldDescription>
+            The key stops when it reaches either limit, and works again when the
+            next period starts in UTC.
+            {recent &&
+              ` ${budgetPeriods[budgetPeriod]} so far: ${money(recent.usd)} and ${compact(recent.tokens)} tokens.`}
+          </FieldDescription>
+          <FieldGroup className={cn(inline ? "gap-6" : "sm:flex-row")}>
+            <Field className={rowLayout}>
+              <FieldLabel>Budget period</FieldLabel>
+              <ToggleGroup
+                value={[budgetPeriod]}
+                onValueChange={(v) => {
+                  if (v[0]) setBudgetPeriod(v[0] as BudgetPeriod);
+                }}
+                disabled={busy}
+                variant="outline"
+                spacing={0}
+                className="w-full"
+                aria-label="Budget period"
+              >
+                {(["day", "week", "month"] as const).map((period) => (
+                  <ToggleGroupItem
+                    key={period}
+                    value={period}
+                    className="flex-1 capitalize"
+                  >
+                    {period}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </Field>
+            <Field className={rowLayout}>
+              <FieldLabel htmlFor={`${formId}-budget-usd`}>
+                Estimated cost (USD)
+              </FieldLabel>
+              <Input
+                id={`${formId}-budget-usd`}
+                type="number"
+                min="0"
+                step="any"
+                placeholder="No limit"
+                value={budgetUSD}
+                onChange={(e) => setBudgetUSD(e.target.value)}
+                disabled={busy}
+              />
+            </Field>
+            <Field className={rowLayout}>
+              <FieldLabel htmlFor={`${formId}-budget-tokens`}>
+                Million tokens
+              </FieldLabel>
+              <Input
+                id={`${formId}-budget-tokens`}
+                type="number"
+                min="0"
+                step="any"
+                placeholder="No limit"
+                value={budgetTokens}
+                onChange={(e) => setBudgetTokens(e.target.value)}
+                disabled={busy}
+              />
+            </Field>
+          </FieldGroup>
+        </FieldSet>
         {inline && <Separator />}
         <FieldSet>
           <FieldLegend variant="label">Provider access</FieldLegend>

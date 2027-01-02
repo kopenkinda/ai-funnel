@@ -1745,6 +1745,28 @@ test("quota pool charts a model's own limit and its drain rate", async ({
   ).toBeVisible();
 });
 
+test("a key budget can be set, read and removed", async ({ page }) => {
+  await page.goto("/keys");
+  await page
+    .getByLabel("Dashboard key", { exact: true })
+    .fill("browser-test-dashboard-key");
+  await page.getByRole("button", { name: "Unlock dashboard" }).click();
+  await page.getByRole("tab", { name: "Settings" }).click();
+  const form = page.getByRole("form", { name: "API key settings" });
+  await form.getByRole("button", { name: "week" }).click();
+  await expect(form).toContainText("This week so far: $0.00 and 0 tokens.");
+  await form.getByLabel("Estimated cost (USD)").fill("12.5");
+  await form.getByLabel("Million tokens").fill("3");
+  await form.getByRole("button", { name: "Save changes" }).click();
+  const budget = page.getByRole("region", { name: "Budget" });
+  await expect(budget).toContainText("This week $0.00 of $12.50");
+  await expect(budget).toContainText("0 tokens of 3M tokens");
+  await form.getByLabel("Estimated cost (USD)").fill("");
+  await form.getByLabel("Million tokens").fill("");
+  await form.getByRole("button", { name: "Save changes" }).click();
+  await expect(budget).toHaveCount(0);
+});
+
 test("a custom provider can be added, edited and removed", async ({ page }) => {
   await page.goto("/connections");
   await page

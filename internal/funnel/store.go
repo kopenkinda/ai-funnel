@@ -38,15 +38,18 @@ type Key struct {
 	ExpiresAt         *time.Time `json:"expiresAt"`
 	DailyLimit        *int       `json:"dailyLimit"`
 	MaxRequestBodyMiB *int       `json:"maxRequestBodyMiB,omitempty"`
+	Budget            *Budget    `json:"budget,omitempty"`
 	Grants            []Grant    `json:"grants"`
 	Imported          bool       `json:"imported"`
 	CreatedAt         time.Time  `json:"createdAt"`
 	LastUsedAt        *time.Time `json:"lastUsedAt"`
 	RequestsToday     int        `json:"requestsToday"`
-	HubHash           string     `json:"hubHash,omitempty"`
-	HubResets         bool       `json:"hubResets,omitempty"`
-	HubEmails         bool       `json:"hubEmails,omitempty"`
-	HasHubKey         bool       `json:"hasHubKey,omitempty"`
+	// Recent is set only for the dashboard: usage by budget period.
+	Recent    map[string]PeriodUsage `json:"recent,omitempty"`
+	HubHash   string                 `json:"hubHash,omitempty"`
+	HubResets bool                   `json:"hubResets,omitempty"`
+	HubEmails bool                   `json:"hubEmails,omitempty"`
+	HasHubKey bool                   `json:"hasHubKey,omitempty"`
 }
 type Connection struct {
 	ID        string    `json:"id"`

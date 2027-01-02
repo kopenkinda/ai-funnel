@@ -72,7 +72,7 @@ Claude lists resets only for its own CLI, and can require a recent version. Acco
 
 **API keys → Add key** creates a shared key (`sk-af-...`) or registers an existing device key value. Select its providers, accounts and models. Nothing is inherited from another service. Key values are shown once and stored as SHA-256 hashes.
 
-Selecting a key opens its **Usage** tab, with the same token and cost graphs as the Usage page limited to that key. Its **Settings** tab holds the editor. You can change the name, providers, accounts, models, daily request cap, request size limit and expiry. The key value and usage history stay the same, and changes apply to the next request or WebSocket turn.
+Selecting a key opens its **Usage** tab, with the same token and cost graphs as the Usage page limited to that key. Its **Settings** tab holds the editor. You can change the name, providers, accounts, models, daily request cap, budget, request size limit and expiry. The key value and usage history stay the same, and changes apply to the next request or WebSocket turn.
 
 **Request size limit (MiB)** takes a whole number from 1 to 1024. Empty uses the 50 MiB default. The body has to fit both as sent and after decompression. A larger request gets a 413 before it reaches the provider, and does not count against the daily cap. Requests are held in memory, so give the server memory to match a high limit. A reverse proxy or the provider can still accept less. The API field is `maxRequestBodyMiB`: leave it out of a patch to keep the saved value, or send `null` for the default.
 
@@ -81,6 +81,21 @@ Selecting a key opens its **Usage** tab, with the same token and cost graphs as 
 Model access uses the same provider catalog as native model discovery. **All models** allows every model, including future ones. Turn it off to pick models from the searchable list.
 
 Daily caps count every authenticated provider request, including model discovery and failed attempts, and reset at midnight UTC.
+
+### Budgets
+
+A key's **Budget** stops it when its use in the current day, week or month reaches an estimated cost, a number of tokens, or whichever of the two comes first. The key works again when the next period starts. Periods are in UTC and weeks start on Monday. The key's page shows how full the budget is, and its editor shows what the key has used so far in each period, to help you pick a limit.
+
+The budget is compared with the usage Funnel already records, so a new budget includes what the key has used since the period began, and raising or removing it takes effect at once. Every HTTP request and every WebSocket turn is checked.
+
+- Usage is recorded when a request ends. Requests already running finish, so a key can go over by what was running at the time.
+- Cost is the estimated API price, at the upper end where it is a range, and not what your subscription charges. For a request that reported no usage, its [estimate](usage-and-activity.md#requests-with-no-reported-usage) counts.
+- A cost budget refuses models and service tiers without a known price, because they could run without limit. Give the key a token budget for those.
+- Cached input counts as tokens.
+- On a custom Chat Completions provider, streamed requests have to set `stream_options.include_usage`, or nothing would be counted.
+- A request that ends without reporting its usage, such as one the client cancels, may not be counted.
+
+A used-up budget answers 429 with the time it resets. Codex and the official SDKs stop instead of retrying. The API field is `budget`, for example `{"period":"week","usd":50,"tokens":20000000}`. Leave it out of a patch to keep the saved value, or send `null` to remove it.
 
 ### Subscription only
 

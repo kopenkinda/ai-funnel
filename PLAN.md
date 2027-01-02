@@ -12,6 +12,7 @@ The owner selected the embedded Go service on 29 October 2026 and removed the co
 - Account selection, model access, key expiry, pause, and request caps are owned by this service. Every SDK selection and retry remains within the key's provider and account grant.
 - OAuth login and refresh are handled by the embedded CLIProxyAPI SDK, pinned to v8.1.35. Credentials persist in an encrypted local store.
 - Custom providers bypass the SDK. Request bodies pass through unchanged to the upstream's Responses or Chat Completions API, rotating through the connection's upstream keys, with no format translation and no retry. They have no quotas, sign-in or routing settings.
+- A key's budget is checked against recorded usage before each request. Requests already running may finish over it. Nothing is reserved, so there is nothing to reconcile.
 - Raw SDK management and inference routes are unavailable externally. Dashboard authentication is separate from device API keys.
 - Display provider-reported quota windows, percentages, reset times, and freshness. Keep unknown distinct from exhausted. Do not combine allowances across providers.
 - Shared keys can select whole pools or specific accounts. Existing device key strings can be registered with newly selected local permissions.

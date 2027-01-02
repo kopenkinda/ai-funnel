@@ -86,6 +86,17 @@ export interface Grant {
   // Overrides the provider's routing setting for this key.
   routing?: Routing;
 }
+export const budgetPeriods = {
+  day: "Today",
+  week: "This week",
+  month: "This month",
+} as const;
+export type BudgetPeriod = keyof typeof budgetPeriods;
+export interface Budget {
+  period: BudgetPeriod;
+  usd?: number;
+  tokens?: number;
+}
 export interface PublicKey {
   id: string;
   name: string;
@@ -95,6 +106,12 @@ export interface PublicKey {
   expiresAt: string | null;
   dailyLimit: number | null;
   maxRequestBodyMiB?: number | null;
+  budget?: Budget;
+  // Usage since the start of each budget period, in UTC.
+  recent?: Record<
+    BudgetPeriod,
+    { usd: number; tokens: number; unpriced: number }
+  >;
   grants: Grant[];
   imported: boolean;
   createdAt: string;
