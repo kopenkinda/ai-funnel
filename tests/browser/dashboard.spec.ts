@@ -1761,6 +1761,9 @@ test("a custom provider can be added, edited and removed", async ({ page }) => {
   await dialog.getByLabel("Models").fill("model-a\nmodel-b");
   await dialog.getByLabel("Context window").fill("200000");
   await dialog.getByRole("checkbox", { name: "WebSockets" }).check();
+  await dialog
+    .getByLabel("SOCKS5 proxy")
+    .fill("socks5h://proxy-user:proxy-password@127.0.0.1:1080");
   await dialog.getByRole("button", { name: "Add provider" }).click();
   const card = custom.getByRole("region", { name: "127.0.0.1 connection" });
   await expect(card).toContainText("2 models");
@@ -1773,7 +1776,33 @@ test("a custom provider can be added, edited and removed", async ({ page }) => {
     name: "Local models connection",
   });
   await expect(renamed).toContainText("2 models");
+  // The saved proxy comes back without its login, and clearing it removes it.
+  const proxy = dialog.getByLabel("SOCKS5 proxy");
+  await renamed.getByRole("button", { name: "Edit" }).click();
+  await dialog.getByText("Advanced settings").click();
+  await expect(proxy).toHaveValue("socks5h://127.0.0.1:1080");
+  await proxy.fill("");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  await renamed.getByRole("button", { name: "Edit" }).click();
+  await expect(proxy).toHaveValue("");
+  await page.keyboard.press("Escape");
+
   await renamed.getByRole("button", { name: "Manage" }).click();
+  await dialog.getByRole("tab", { name: "Upstream keys" }).click();
+  await dialog
+    .getByRole("button", { name: "Edit Primary upstream key" })
+    .click();
+  const keyForm = page.getByRole("dialog", {
+    name: "Edit Primary upstream key",
+  });
+  await keyForm.getByLabel("SOCKS5 proxy").fill("127.0.0.1:1080");
+  await keyForm.getByRole("button", { name: "Save" }).click();
+  await expect(keyForm).toContainText("Supply a proxy URL such as");
+  await keyForm.getByLabel("SOCKS5 proxy").fill("socks5h://127.0.0.1:1080");
+  await keyForm.getByRole("button", { name: "Save" }).click();
+  await expect(keyForm).toHaveCount(0);
+
   await dialog.getByRole("tab", { name: "Setup" }).click();
   const config = dialog.locator("pre");
   await expect(config).toContainText('model = "model-a"');

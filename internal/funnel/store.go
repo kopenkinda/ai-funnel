@@ -55,9 +55,11 @@ type Connection struct {
 	Enabled   bool      `json:"enabled"`
 	CreatedAt time.Time `json:"createdAt"`
 	// The rest is set only on custom connections; see custom.go.
-	BaseURL string   `json:"baseUrl,omitempty"`
-	WireAPI string   `json:"wireApi,omitempty"`
-	Models  []string `json:"models,omitempty"`
+	BaseURL string `json:"baseUrl,omitempty"`
+	// A SOCKS5 URL, which may hold a login. An upstream key can have its own.
+	ProxyURL string   `json:"proxyUrl,omitempty"`
+	WireAPI  string   `json:"wireApi,omitempty"`
+	Models   []string `json:"models,omitempty"`
 	// Request modes the upstream accepts.
 	SupportsStreaming    bool `json:"supportsStreaming,omitempty"`
 	SupportsNonStreaming bool `json:"supportsNonStreaming,omitempty"`
@@ -77,6 +79,7 @@ type CustomAccount struct {
 	ID         string     `json:"id"`
 	Name       string     `json:"name"`
 	APIKey     string     `json:"apiKey"`
+	ProxyURL   string     `json:"proxyUrl,omitempty"`
 	Enabled    bool       `json:"enabled"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	LastUsedAt *time.Time `json:"lastUsedAt,omitempty"`

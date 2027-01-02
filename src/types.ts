@@ -30,6 +30,8 @@ export interface Account {
   quotas: Quota[];
   quotaError?: string;
   billing?: Billing;
+  // An upstream key's own SOCKS5 proxy, without its login.
+  proxyAddress?: string;
   resetCredits?: {
     available: number;
     applicable: number | null;
@@ -62,6 +64,8 @@ export interface PublicConnection {
   hasManagementAccess: boolean;
   // Set on custom connections only.
   baseUrl?: string;
+  // The SOCKS5 proxy without its login. Empty for a direct connection.
+  proxyAddress?: string;
   wireApi?: "responses" | "chat_completions";
   supportsStreaming?: boolean;
   supportsNonStreaming?: boolean;

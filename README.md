@@ -9,7 +9,7 @@ It runs as one Go service. The backend embeds [CLIProxyAPI v8.1.35](https://gith
 ## Features
 
 - **Codex and Claude accounts.** Sign in with OAuth, paste an auth or setup token, or import `~/.codex/auth.json` or Claude Code's `.credentials.json`. Other CLIProxyAPI providers are listed as unsupported.
-- **Custom providers.** Forward to any OpenAI-compatible Responses or Chat Completions service using the keys it issued you. These upstream keys stay in the encrypted store, requests rotate through them, and client keys scope access the same way as for Codex and Claude.
+- **Custom providers.** Forward to any OpenAI-compatible Responses or Chat Completions service using the keys it issued you. These upstream keys stay in the encrypted store, requests rotate through them, and client keys scope access the same way as for Codex and Claude. A connection or a single upstream key can go through a SOCKS5 proxy.
 - **Quota tracking.** Each account shows its 5-hour, weekly and model-specific windows with reset times, refreshed every two minutes. Banked Codex and Claude resets can be redeemed manually or automatically before they expire.
 - **Eight routing strategies** per provider, with sticky sessions and a preference for accounts whose window resets soonest. The default is capacity weighted. See [routing](docs/routing.md).
 - **Scoped API keys.** Limit a key to providers, accounts and models, set a daily request cap or expiry, and edit any of it later without changing the key value. Codex keys can be restricted to subscription allowance only. Archived keys keep their history and can be restored.

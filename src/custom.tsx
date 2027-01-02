@@ -11,7 +11,7 @@ import {
   PlayIcon,
   Refresh01Icon,
 } from "@hugeicons/core-free-icons";
-import type { AccountUsage, PublicConnection } from "./types.ts";
+import type { Account, AccountUsage, PublicConnection } from "./types.ts";
 import { api } from "./api.ts";
 import { compact, usageCostLabel, withEstimates } from "./metrics.tsx";
 import { useEstimates } from "./preferences.ts";
@@ -370,6 +370,19 @@ export function CustomUsageOverview({
   );
 }
 
+// Shown as typed, because a URL is hard to get right blind. Once saved, only the
+// address comes back.
+const proxyInput = {
+  name: "proxyUrl",
+  autoComplete: "off",
+  spellCheck: false,
+  placeholder: "socks5h://user:password@host:1080",
+};
+const savedProxyHint =
+  "Any saved login is hidden. Enter the full URL to change the proxy, or clear the field to";
+const inheritedProxyHint =
+  "Optional. Empty uses the connection's proxy, if it has one.";
+
 function CustomConnectionForm({
   connection: c,
   onClose,
@@ -476,6 +489,14 @@ function CustomConnectionForm({
             {/* Kept mounted so closed fields are still submitted. */}
             <CollapsibleContent keepMounted className="data-closed:hidden">
               <FieldGroup>
+                {input(
+                  "proxyUrl",
+                  "SOCKS5 proxy",
+                  { ...proxyInput, defaultValue: c?.proxyAddress },
+                  c?.proxyAddress
+                    ? `${savedProxyHint} remove it.`
+                    : "Optional. Requests to this service go through it and fail if it is down.",
+                )}
                 <Field>
                   <FieldLabel htmlFor="custom-wire-api">API</FieldLabel>
                   <Select
@@ -628,6 +649,7 @@ export function CustomAccountsPanel({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [editing, setEditing] = useState<Account | null>(null);
   async function run(task: () => Promise<unknown>) {
     setBusy(true);
     setError("");
@@ -659,6 +681,15 @@ export function CustomAccountsPanel({
               <PrivateText>{account.name}</PrivateText>
             </p>
             <div className="flex items-center gap-1">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                aria-label={`Edit ${account.name}`}
+                onClick={() => setEditing(account)}
+              >
+                Edit
+              </Button>
               {account.status !== "active" && (
                 <Badge variant="secondary">Paused</Badge>
               )}
@@ -730,6 +761,11 @@ export function CustomAccountsPanel({
             />
           </Field>
         </FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="custom-account-proxy">SOCKS5 proxy</FieldLabel>
+          <Input id="custom-account-proxy" disabled={busy} {...proxyInput} />
+          <FieldDescription>{inheritedProxyHint}</FieldDescription>
+        </Field>
         <FieldDescription>
           Requests rotate through the active keys. A client key can be limited
           to some of them.
@@ -744,7 +780,101 @@ export function CustomAccountsPanel({
           Add upstream key
         </Button>
       </form>
+      {editing && (
+        <CustomAccountForm
+          account={editing}
+          path={path(editing.id)}
+          onClose={() => setEditing(null)}
+          onSaved={onSaved}
+        />
+      )}
       {error && <ErrorMessage>{error}</ErrorMessage>}
     </div>
+  );
+}
+
+function CustomAccountForm({
+  account,
+  path,
+  onClose,
+  onSaved,
+}: {
+  account: Account;
+  path: string;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const fields = Object.fromEntries(new FormData(e.currentTarget));
+    setBusy(true);
+    setError("");
+    try {
+      await api(path, "PATCH", fields);
+      await onSaved();
+      onClose();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog title={`Edit ${account.name}`} onClose={onClose}>
+      <form onSubmit={submit} className="flex flex-col gap-6">
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="edit-account-name">Name</FieldLabel>
+            <Input
+              id="edit-account-name"
+              name="name"
+              defaultValue={account.name}
+              maxLength={80}
+              required
+              disabled={busy}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="edit-account-key">Upstream key</FieldLabel>
+            <Input
+              id="edit-account-key"
+              name="apiKey"
+              type="password"
+              autoComplete="off"
+              disabled={busy}
+            />
+            <FieldDescription>
+              Leave empty to keep the saved key.
+            </FieldDescription>
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="edit-account-proxy">SOCKS5 proxy</FieldLabel>
+            <Input
+              id="edit-account-proxy"
+              defaultValue={account.proxyAddress}
+              disabled={busy}
+              {...proxyInput}
+            />
+            <FieldDescription>
+              {account.proxyAddress
+                ? `${savedProxyHint} use the connection's.`
+                : inheritedProxyHint}
+            </FieldDescription>
+          </Field>
+          {error && <ErrorMessage>{error}</ErrorMessage>}
+        </FieldGroup>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={busy}>
+            {busy && <Spinner data-icon="inline-start" />}
+            Save
+          </Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
   );
 }

@@ -143,6 +143,9 @@ func (a *App) customWebsocket(c *gin.Context, conn Connection, keyID string) {
 	}
 	dialer := *websocket.DefaultDialer
 	dialer.HandshakeTimeout, dialer.EnableCompression = 15*time.Second, true
+	if proxyURL := customProxyURL(conn, account); proxyURL != "" {
+		dialer.Proxy, dialer.NetDialContext = nil, dialThroughProxy(proxyURL)
+	}
 	upstream, response, err := dialer.DialContext(c.Request.Context(), target.String(), headers)
 	if response != nil && response.Body != nil {
 		defer response.Body.Close()
