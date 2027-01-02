@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -258,6 +259,9 @@ func (a *App) refreshAccount(ctx context.Context, conn Connection, auth *core.Au
 		response.Body.Close()
 		if e == nil {
 			if conn.Provider == "codex" {
+				if codexAllowance(data) {
+					a.clearStaleCooldown(ctx, auth.ID, started)
+				}
 				if plan := str(data["plan_type"]); plan != "" {
 					snap.Plan = plan
 				}
@@ -322,6 +326,24 @@ func (a *App) refreshAccount(ctx context.Context, conn Connection, auth *core.Au
 		return nil
 	})
 }
+
+// A 429 cools an account until the reset time OpenAI gave, often days away, and
+// the SDK never looks again. OpenAI can restore the allowance before then, so a
+// usage read that reports some ends the cooldown. Usage can lag behind a 429,
+// so a read only overrules one that is at least this old.
+const cooldownSettles = 5 * time.Minute
+
+func (a *App) clearStaleCooldown(ctx context.Context, id string, readAt time.Time) {
+	// Any account change moves UpdatedAt, which at worst delays this to a later read.
+	auth, ok := a.core.GetByID(id)
+	if !ok || !auth.Quota.Exceeded || readAt.Sub(auth.UpdatedAt) < cooldownSettles {
+		return
+	}
+	if _, _, err := a.core.ResetQuota(ctx, id); err != nil {
+		slog.Warn("Could not clear a Codex cooldown", "error", err)
+	}
+}
+
 func allowedPath(p, path, method string) bool {
 	if p == "custom" {
 		return (method == "GET" && path == "/v1/models") || (method == "POST" && (path == "/v1/responses" || path == "/v1/chat/completions"))

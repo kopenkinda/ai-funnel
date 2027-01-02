@@ -36,6 +36,8 @@ Account rows show plan multipliers and any status other than healthy. Paused and
 
 The refresh button on an account row in **Manage → Accounts** reads that account's quotas again.
 
+A Codex account that hits its usage limit is skipped until the reset time OpenAI gave. If OpenAI restores the allowance sooner, the next quota read that shows allowance left puts the account back in use, once the account has gone five minutes without a new limit error or other change.
+
 ### Archiving accounts
 
 The archive button on an account row pauses the account and moves it under **Archived accounts** at the bottom of the tab. Archived accounts leave the dashboard, pool projections, monthly totals, key editors and the usage hub, and their quotas are no longer read in the background. Their payment cycle, quota history and request history are kept. **Restore** brings an account back paused, so resume it or sign in again when you want it used. Anything that resumes an archived account also takes it out of the archive, so a hidden account never serves requests.
