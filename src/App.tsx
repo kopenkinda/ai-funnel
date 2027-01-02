@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, Navigate, useRoutes } from "react-router";
 import { HugeiconsIcon as Icon } from "@hugeicons/react";
 import {
@@ -99,7 +99,6 @@ const tabs = [
   { id: "activity", path: "/activity", name: "Activity", icon: Activity01Icon },
 ] as const;
 type Tab = (typeof tabs)[number]["id"];
-const empty: State = { connections: [], keys: [], requests: [], publicUrl: "" };
 
 // Native upstreams in the embedded CLIProxyAPI version that Funnel has not integrated.
 const unsupportedProviders: {
@@ -135,7 +134,10 @@ export function App() {
 
 function Dashboard({ tab }: { tab: Tab }) {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
-  const [state, setState] = useState<State>(empty);
+  // Null until the first load, so a slow load never looks like an empty pool.
+  const [state, setState] = useState<State | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const loading = useRef<AbortController | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [modal, setModal] = useState<"key" | "settings" | null>(null);
@@ -148,8 +150,28 @@ function Dashboard({ tab }: { tab: Tab }) {
     name: string;
   } | null>(null);
 
+  // The latest load replaces one still running, whose data may be older. It
+  // rejects so an open dialog can show the error too. The timeout keeps one
+  // stuck request from ending the polls.
   const reload = async () => {
-    setState(await api<State>("/state"));
+    loading.current?.abort();
+    const load = new AbortController();
+    loading.current = load;
+    const timeout = setTimeout(
+      () => load.abort(new Error("Dashboard data took too long to load.")),
+      45000,
+    );
+    try {
+      setState(await api<State>("/state", "GET", undefined, load.signal));
+      setLoadError("");
+    } catch (e) {
+      if (loading.current !== load) return;
+      setLoadError((e as Error).message);
+      throw e;
+    } finally {
+      clearTimeout(timeout);
+      if (loading.current === load) loading.current = null;
+    }
   };
   useEffect(() => {
     api<{ authenticated: boolean }>("/session")
@@ -159,15 +181,62 @@ function Dashboard({ tab }: { tab: Tab }) {
         setAuthenticated(false);
       });
   }, []);
+  const load = () => void reload().catch(() => {});
   useEffect(() => {
     if (!authenticated) return;
-    const load = () => {
-      void reload().catch((e) => setError(e.message));
-    };
     load();
-    const timer = setInterval(load, 30000);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      if (!loading.current) load();
+    }, 30000);
+    return () => {
+      clearInterval(timer);
+      const running = loading.current;
+      loading.current = null;
+      running?.abort();
+    };
   }, [authenticated]);
+  if (authenticated === false)
+    return (
+      <Login
+        error={error}
+        onLogin={() => {
+          setError("");
+          setAuthenticated(true);
+        }}
+      />
+    );
+
+  if (!state)
+    return (
+      <div className="flex min-h-svh flex-col items-center justify-center gap-8 px-4">
+        {loadError ? (
+          <>
+            <Alert variant="destructive" className="max-w-sm">
+              <AlertDescription>{loadError}</AlertDescription>
+            </Alert>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setLoadError("");
+                load();
+              }}
+            >
+              Retry
+            </Button>
+          </>
+        ) : (
+          <div
+            className="flex w-64 flex-col gap-3"
+            role="status"
+            aria-label="Loading dashboard"
+          >
+            <Skeleton className="h-3 w-full" />
+            <Skeleton className="h-3 w-3/4" />
+          </div>
+        )}
+      </div>
+    );
+
   const connections = state.connections;
   const connected = connections.filter((c) => c.accounts.length > 0);
   const custom = connections.filter((c) => c.provider === "custom");
@@ -190,7 +259,7 @@ function Dashboard({ tab }: { tab: Tab }) {
     setError("");
     try {
       await task();
-      await reload();
+      await reload().catch(() => {});
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -213,29 +282,6 @@ function Dashboard({ tab }: { tab: Tab }) {
       if (failed?.status === "fulfilled") throw new Error(failed.value.error!);
     });
   }
-  if (authenticated === null)
-    return (
-      <div className="flex min-h-svh flex-col items-center justify-center gap-8">
-        <div
-          className="flex w-64 flex-col gap-3"
-          aria-label="Loading dashboard"
-        >
-          <Skeleton className="h-3 w-full" />
-          <Skeleton className="h-3 w-3/4" />
-        </div>
-      </div>
-    );
-  if (!authenticated)
-    return (
-      <Login
-        error={error}
-        onLogin={() => {
-          setError("");
-          setAuthenticated(true);
-        }}
-      />
-    );
-
   const current = tabs.find((t) => t.id === tab)!;
   const title = "title" in current ? current.title : current.name;
   const openKey = () => setModal("key");
@@ -246,11 +292,14 @@ function Dashboard({ tab }: { tab: Tab }) {
         tab={tab}
         onSettings={() => setModal("settings")}
         onExit={() => {
-          void action("logout", async () => {
-            await api("/session", "DELETE");
-            setAuthenticated(false);
-            setState(empty);
-          });
+          api("/session", "DELETE").then(
+            () => {
+              setAuthenticated(false);
+              setState(null);
+              setLoadError("");
+            },
+            (e) => setError(e.message),
+          );
         }}
       />
       <main className="min-w-0 flex-1">
@@ -288,15 +337,18 @@ function Dashboard({ tab }: { tab: Tab }) {
               )}
             </div>
           </header>
-          {error && (
+          {(error || loadError) && (
             <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
+              <AlertDescription>{error || loadError}</AlertDescription>
               <AlertAction>
                 <Button
                   variant="ghost"
                   size="icon-sm"
                   aria-label="Dismiss error"
-                  onClick={() => setError("")}
+                  onClick={() => {
+                    setError("");
+                    setLoadError("");
+                  }}
                 >
                   <Icon icon={Cancel01Icon} />
                 </Button>
