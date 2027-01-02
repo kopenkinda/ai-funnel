@@ -795,12 +795,10 @@ function Navigation({
 }
 
 function ThemeSwitch() {
-  const [dark, setDark] = useState(() => {
-    const saved = localStorage.getItem("ai-funnel-theme");
-    return saved
-      ? saved === "dark"
-      : window.matchMedia("(prefers-color-scheme: dark)").matches;
-  });
+  // public/theme.js applied the saved theme before the app started.
+  const [dark, setDark] = useState(() =>
+    document.documentElement.classList.contains("dark"),
+  );
   useEffect(() => {
     const style = document.createElement("style");
     style.textContent = "*,*::before,*::after{transition:none!important}";
