@@ -222,6 +222,9 @@ export function KeyManager({
                 <code className="text-xs text-muted-foreground">
                   {selected.prefix}••••••••
                 </code>
+                <code className="text-xs break-all text-muted-foreground select-all">
+                  {origin}/providers/v1
+                </code>
               </div>
             </div>
             <Button
@@ -304,6 +307,7 @@ export function KeyManager({
                   key={`${selected.id}:${revision}`}
                   clientKey={selected}
                   connections={connections}
+                  origin={origin}
                   routing={routing}
                   inline
                   onClose={() => setRevision((value) => value + 1)}

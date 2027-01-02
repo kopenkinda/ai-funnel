@@ -722,6 +722,7 @@ function Dashboard({ tab }: { tab: Tab }) {
       {modal === "key" && (
         <KeyForm
           connections={connections}
+          origin={origin}
           routing={state.settings?.routing}
           onClose={() => setModal(null)}
           onSaved={reload}

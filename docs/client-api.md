@@ -1,6 +1,20 @@
 # Client API
 
-Each provider keeps its native request and response format. Paths are relative to `PUBLIC_URL`:
+Each provider keeps its native request and response format. Paths are relative to `PUBLIC_URL`.
+
+## One URL for everything a key can use
+
+`/providers/v1` reaches every connection the client key allows. Set Claude Code's base URL to `/providers`, because it adds `/v1` itself.
+
+The request decides the connection. Messages requests go to Claude, and Chat Completions requests to a custom provider that serves them. Responses requests go to Codex for the models Codex offers, and otherwise to the custom provider with that API that lists the model. When several list it, the oldest connection comes first, as on the Connections page. To use another one, limit the key's models or use that connection's own URL.
+
+A request never moves to another provider because one is paused, busy or out of quota. It gets the same error as on the connection's own URL, so a custom provider can't start charging for work your subscription would have done.
+
+`/providers/v1/models` lists the models of all active connections the key allows, and counts as one request.
+
+A WebSocket opens before it names a model. It works here when the key allows only one connection for Responses. Otherwise the answer is 426, and Codex carries on over HTTP.
+
+## One connection's own URL
 
 | Client            | Base URL                                   |
 | ----------------- | ------------------------------------------ |

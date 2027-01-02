@@ -31,7 +31,7 @@ func fail(c *gin.Context, status int, message string) {
 		typ = "api_error"
 	}
 	body := gin.H{"error": gin.H{"type": typ, "message": message}}
-	if strings.Contains(c.Request.URL.Path, "/claude/") || strings.Contains(c.Request.URL.Path, "/anthropic/") {
+	if strings.Contains(c.Request.URL.Path, "/claude/") || strings.Contains(c.Request.URL.Path, "/anthropic/") || strings.HasPrefix(c.Request.URL.Path, "/providers/v1/messages") {
 		body["type"] = "error"
 	}
 	c.JSON(status, body)
@@ -537,13 +537,18 @@ func (a *App) managementResponse(c *gin.Context, status int, b []byte) {
 	}
 	c.Data(status, "application/json", b)
 }
+
+// sortedConnections lists Claude, Codex, then the custom connections, oldest
+// first. The dashboard shows this order and shared.go routes by it.
+func (d diskState) sortedConnections() []Connection {
+	return slices.SortedFunc(maps.Values(d.Connections), func(x, y Connection) int {
+		return cmp.Or(cmp.Compare(x.Provider, y.Provider), x.CreatedAt.Compare(y.CreatedAt), cmp.Compare(x.ID, y.ID))
+	})
+}
 func (a *App) state(c *gin.Context) {
 	d := a.store.read()
-	// Custom connections share a provider, so creation time keeps their order stable.
 	conns := []any{}
-	for _, v := range slices.SortedFunc(maps.Values(d.Connections), func(x, y Connection) int {
-		return cmp.Or(cmp.Compare(x.Provider, y.Provider), x.CreatedAt.Compare(y.CreatedAt), cmp.Compare(x.ID, y.ID))
-	}) {
+	for _, v := range d.sortedConnections() {
 		conns = append(conns, a.publicConnection(v))
 	}
 	keys := []Key{}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/klauspost/compress/zstd"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy"
 	core "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
@@ -989,6 +991,28 @@ func TestEmbeddedService(t *testing.T) {
 			t.Fatal("cross-provider routing was allowed")
 		}
 	})
+	t.Run("the shared URL picks the connection from the API and model", func(t *testing.T) {
+		grants := `[{"connectionId":"codex","accountIds":null,"models":null},{"connectionId":"claude","accountIds":null,"models":null}]`
+		status, b := request("POST", "/api/keys", admin, `{"name":"Shared","grants":`+grants+`}`)
+		var created struct{ Token string }
+		if _ = json.Unmarshal(b, &created); status != 201 {
+			t.Fatalf("key: %d %s", status, b)
+		}
+		if status, b = request("POST", "/providers/v1/responses", created.Token, payload); status != 200 {
+			t.Fatalf("Codex: %d %s", status, b)
+		}
+		var list struct{ Data []struct{ ID string } }
+		if status, b = request("GET", "/providers/v1/models", created.Token, ""); json.Unmarshal(b, &list) != nil || status != 200 || !strings.Contains(string(b), `"`+model+`"`) || !strings.HasPrefix(list.Data[0].ID, "claude-") {
+			t.Fatalf("models: %d %s", status, b)
+		}
+		claudeModel := list.Data[0].ID
+		if status, b = request("POST", "/providers/v1/messages", created.Token, `{"model":"`+claudeModel+`","max_tokens":16,"messages":[{"role":"user","content":"test"}]}`); status != 200 {
+			t.Fatalf("Claude: %d %s", status, b)
+		}
+		if status, _ = request("GET", "/providers/v1/models", admin, ""); status != 401 {
+			t.Fatalf("unknown key: %d", status)
+		}
+	})
 	t.Run("key edits preserve credentials and immediately change access", func(t *testing.T) {
 		clientKey := makeKey("null")
 		var before Key
@@ -1336,6 +1360,24 @@ func TestEmbeddedService(t *testing.T) {
 		status, _ = request("POST", "/api/accounts/import", admin, `{"provider":"codex","auth":{"type":"claude","access_token":"fixture-claude-access-token"}}`)
 		if status != 400 {
 			t.Fatal("wrong-provider credentials accepted", status)
+		}
+	})
+	// Last, because it leaves the accounts without models.
+	t.Run("the shared URL never moves Codex work to a custom provider", func(t *testing.T) {
+		paid := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("a Codex request reached the custom provider") }))
+		defer paid.Close()
+		_, b := request("POST", "/api/connections", admin, fmt.Sprintf(`{"provider":"custom","name":"Paid","baseUrl":%q,"apiKey":"upstream","models":[%q]}`, paid.URL, model))
+		var custom struct{ ID string }
+		var created struct{ Token string }
+		_ = json.Unmarshal(b, &custom)
+		_, b = request("POST", "/api/keys", admin, fmt.Sprintf(`{"name":"Both","grants":[{"connectionId":"codex","accountIds":null,"models":null},{"connectionId":%q,"accountIds":null,"models":null}]}`, custom.ID))
+		_ = json.Unmarshal(b, &created)
+		// The SDK forgets the models of paused accounts when it restarts.
+		for _, auth := range app.core.List() {
+			cliproxy.GlobalModelRegistry().UnregisterClient(auth.ID)
+		}
+		if status, b := request("POST", "/providers/v1/responses", created.Token, payload); status < 400 {
+			t.Fatalf("paused Codex: %d %s", status, b)
 		}
 	})
 }

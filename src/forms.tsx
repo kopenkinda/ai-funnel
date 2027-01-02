@@ -345,6 +345,7 @@ export function ConnectionForm({
 
 export function KeyForm({
   connections,
+  origin,
   routing,
   clientKey,
   inline = false,
@@ -352,6 +353,7 @@ export function KeyForm({
   onSaved,
 }: {
   connections: PublicConnection[];
+  origin: string;
   // Provider routing from Settings, used until a key sets its own.
   routing?: Record<Subscription, Routing>;
   clientKey?: PublicKey;
@@ -440,7 +442,7 @@ export function KeyForm({
         description={
           created.token
             ? "Copy this key now. You will only see it once."
-            : "Use your existing key with the allowed provider URLs."
+            : "Use your existing key with the URL below."
         }
         onClose={onClose}
       >
@@ -473,6 +475,23 @@ export function KeyForm({
             />
           </div>
         )}
+        <Field>
+          <div className="flex items-center justify-between gap-2">
+            <FieldLabel>Base URL</FieldLabel>
+            <CopyButton
+              value={`${origin}/providers/v1`}
+              label="Copy URL"
+              onError={setError}
+            />
+          </div>
+          <code className="rounded-2xl border bg-muted/40 p-3 text-xs leading-relaxed break-all select-all">
+            {origin}/providers/v1
+          </code>
+          <FieldDescription>
+            Works with everything this key can use. For Claude Code, leave out
+            /v1.
+          </FieldDescription>
+        </Field>
         {error && <ErrorMessage>{error}</ErrorMessage>}
         <DialogFooter>
           <Button onClick={onClose}>Done</Button>
