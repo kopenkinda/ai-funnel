@@ -177,8 +177,8 @@ function project(
   const state = accounts.map((a) => ({ ...a }));
   const total = usage * state.reduce((sum, s) => sum + s.rate, 0);
   const rows: { at: number; remaining: number; drain: number }[] = [];
-  let firstEmpty: number | null = null;
-  let poolEmpty: number | null = null;
+  let firstEmpty = state.some((s) => s.remaining === 0) ? now : null;
+  let poolEmpty = state.every((s) => s.remaining === 0) ? now : null;
   let nextReset: { at: number; gained: number } | null = null;
   for (let at = now + STEP; at <= until; at += STEP) {
     let gained = 0;
@@ -503,9 +503,11 @@ function PoolCard({
     ticks.push(day.getTime());
     day.setDate(day.getDate() + 1);
   }
+  const emptyAt = (at: number | null) =>
+    at === now ? "Now" : at ? when(at) : notBy;
   const stats = [
-    ["Pool empty", chart.poolEmpty ? when(chart.poolEmpty) : notBy],
-    ["First account empty", chart.firstEmpty ? when(chart.firstEmpty) : notBy],
+    ["Pool empty", emptyAt(chart.poolEmpty)],
+    ["First account empty", emptyAt(chart.firstEmpty)],
     [
       "Next reset",
       chart.nextReset

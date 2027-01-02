@@ -1559,6 +1559,62 @@ test("long filter menus scroll their list, not the blurred popup", async ({
   ).toBe(0);
 });
 
+test("a quota pool that is already empty says so", async ({ page }) => {
+  const now = Date.now();
+  const resetsAt = new Date(now + 48 * 3600000).toISOString();
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ json: { authenticated: true } }),
+  );
+  await page.route("**/api/state", (route) =>
+    route.fulfill({
+      json: {
+        keys: [],
+        requests: [],
+        publicUrl: "",
+        connections: [
+          {
+            id: "codex",
+            provider: "codex",
+            name: "Codex",
+            enabled: true,
+            models: [],
+            archivedAccounts: [],
+            accounts: [
+              {
+                id: "a",
+                name: "a@example.com",
+                email: "a@example.com",
+                plan: "Plus",
+                status: "active",
+                quotas: [{ label: "7d", remaining: 0, resetsAt }],
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/quota-history", (route) =>
+    route.fulfill({
+      json: {
+        a: {
+          label: "7d",
+          points: [
+            [now / 1000 - 7200, 2],
+            [now / 1000 - 60, 0],
+          ],
+        },
+      },
+    }),
+  );
+  await page.goto("/quota");
+  const stats = page
+    .getByRole("region", { name: "Codex quota pool" })
+    .locator("dl");
+  await expect(stats).toContainText("Pool emptyNow");
+  await expect(stats).toContainText("First account emptyNow");
+});
+
 test("quota pool leaves out accounts that take no requests", async ({
   page,
 }) => {
