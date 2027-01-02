@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -157,6 +158,9 @@ func (a *App) publicConnection(conn Connection) gin.H {
 			synced = &t
 		}
 		if snap.ResetCredits != nil && snap.ResetCredits.CheckedAt != nil {
+			credits := *snap.ResetCredits
+			credits.Items = slices.Clone(credits.Items)
+			snap.ResetCredits = &credits
 			for i := range snap.ResetCredits.Items {
 				credit := &snap.ResetCredits.Items[i]
 				attempt, ok := d.ResetAttempts[auth.ID+"|"+credit.ID]

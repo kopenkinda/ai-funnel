@@ -80,13 +80,10 @@ func (a *App) keyHubToken(c *gin.Context, id string, issue bool) {
 }
 
 // providerBodyLimit returns the request size limit, in bytes, of the client
-// key with this value, and whether there is such a key. It reads only the
-// key, so sizing a request neither reserves it nor copies the usage history.
+// key with this value, and whether there is such a key.
 func (s *Store) providerBodyLimit(value string) (int64, bool) {
 	hash := digest(value)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, k := range s.state.Keys {
+	for _, k := range s.read().Keys {
 		if value != "" && k.Hash == hash {
 			if k.MaxRequestBodyMiB != nil {
 				return int64(*k.MaxRequestBodyMiB) << 20, true
