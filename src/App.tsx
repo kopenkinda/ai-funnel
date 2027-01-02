@@ -33,6 +33,7 @@ import { UsageMetrics } from "./metrics";
 import { KeyManager, KeyUsageSummary } from "./keys";
 import { ActivityLog } from "./activity";
 import { DashboardSettings } from "./settings";
+import { SharedUsage } from "./shared.tsx";
 import { UsageOverview } from "./usage.tsx";
 import { QuotaManagement } from "./quota.tsx";
 import { monthlyCost } from "./billing.tsx";
@@ -127,6 +128,7 @@ function cardStatus(c: PublicConnection) {
 
 export function App() {
   return useRoutes([
+    { path: "/shared/:keyId", element: <SharedUsage /> },
     ...tabs.map(({ id, path }) => ({ path, element: <Dashboard tab={id} /> })),
     { path: "*", element: <Navigate to="/usage" replace /> },
   ]);

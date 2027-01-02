@@ -1745,7 +1745,10 @@ test("quota pool charts a model's own limit and its drain rate", async ({
   ).toBeVisible();
 });
 
-test("a key budget can be set, read and removed", async ({ page }) => {
+test("a key budget can be set, shared and removed", async ({
+  page,
+  browser,
+}) => {
   await page.goto("/keys");
   await page
     .getByLabel("Dashboard key", { exact: true })
@@ -1761,6 +1764,25 @@ test("a key budget can be set, read and removed", async ({ page }) => {
   const budget = page.getByRole("region", { name: "Budget" });
   await expect(budget).toContainText("This week $0.00 of $12.50");
   await expect(budget).toContainText("0 tokens of 3M tokens");
+
+  // The usage link shows the same budget without a dashboard session.
+  const access = page.getByRole("region", { name: "Usage link" });
+  await access.getByRole("button", { name: "Create link" }).click();
+  const link = await access.getByLabel("Link to share").inputValue();
+  const visitor = await (await browser.newContext()).newPage();
+  await visitor.goto(link);
+  await expect(visitor.getByRole("region", { name: "Budget" })).toContainText(
+    "This week $0.00 of $12.50",
+  );
+  await visitor.goto("about:blank");
+  await access.getByRole("button", { name: "Revoke link" }).click();
+  await expect(
+    access.getByRole("button", { name: "Create link" }),
+  ).toBeVisible();
+  await visitor.goto(link);
+  await expect(visitor.getByText("invalid, revoked or expired")).toBeVisible();
+  await visitor.context().close();
+
   await form.getByLabel("Estimated cost (USD)").fill("");
   await form.getByLabel("Million tokens").fill("");
   await form.getByRole("button", { name: "Save changes" }).click();

@@ -1,6 +1,7 @@
 package funnel
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -10,10 +11,10 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// public drops both secret digests before a key leaves the dashboard API.
+// public drops the secret digests before a key leaves the dashboard API.
 func (k Key) public() Key {
-	k.HasHubKey = k.HubHash != ""
-	k.Hash, k.HubHash = "", ""
+	k.HasHubKey, k.HasUsageLink = k.HubHash != "", k.UsageHash != ""
+	k.Hash, k.HubHash, k.UsageHash = "", "", ""
 	return k
 }
 
@@ -25,6 +26,24 @@ func (a *App) keyUsage(c *gin.Context, id string) {
 		fail(c, 404, "Key not found.")
 		return
 	}
+	c.JSON(200, d.keyUsage(id))
+}
+
+// sharedUsage answers a key's usage link, which needs no dashboard session. It
+// holds only what the link's page shows, and nothing about accounts.
+func (a *App) sharedUsage(c *gin.Context, id string) {
+	d := a.store.read()
+	k := d.Keys[id]
+	if k.UsageHash == "" || subtle.ConstantTimeCompare([]byte(k.UsageHash), []byte(digest(bearer(c.Request)))) != 1 || k.ExpiresAt != nil && !k.ExpiresAt.After(now()) {
+		fail(c, 401, "This usage link is invalid, revoked or expired.")
+		return
+	}
+	body := d.keyUsage(id)
+	body["name"], body["enabled"], body["budget"], body["recent"] = k.Name, k.Enabled, k.Budget, d.recentUsage(id)
+	c.JSON(200, body)
+}
+
+func (d *diskState) keyUsage(id string) gin.H {
 	pick := func(m map[string]DailyUsage) map[string]DailyUsage {
 		out := map[string]DailyUsage{}
 		for k, v := range m {
@@ -34,14 +53,15 @@ func (a *App) keyUsage(c *gin.Context, id string) {
 		}
 		return out
 	}
-	c.JSON(200, gin.H{"daily": pick(d.KeyDaily), "hourly": pick(d.KeyHourly)})
+	return gin.H{"daily": pick(d.KeyDaily), "hourly": pick(d.KeyHourly)}
 }
 
-// keyHubToken issues or revokes a usage hub key limited to one client key's accounts.
-func (a *App) keyHubToken(c *gin.Context, id string, issue bool) {
+// keyAccess issues or revokes one of a key's read-only secrets: its usage hub
+// key, limited to the key's accounts, or its usage link.
+func (a *App) keyAccess(c *gin.Context, id string, issue bool, prefix string, hash func(*Key) *string) {
 	value := ""
 	if issue {
-		value = "sk-hub-" + token()
+		value = prefix + token()
 	}
 	status := 400
 	err := a.store.change(func(d *diskState) error {
@@ -51,14 +71,14 @@ func (a *App) keyHubToken(c *gin.Context, id string, issue bool) {
 			return fmt.Errorf("Key not found.")
 		}
 		if issue && k.ArchivedAt != nil {
-			return fmt.Errorf("Restore this key before adding a hub key.")
+			return fmt.Errorf("Restore this key first.")
 		}
 		if issue && k.ExpiresAt != nil && !k.ExpiresAt.After(now()) {
-			return fmt.Errorf("Extend this key's expiration before adding a hub key.")
+			return fmt.Errorf("Extend this key's expiration first.")
 		}
-		k.HubHash = ""
+		*hash(&k) = ""
 		if issue {
-			k.HubHash = digest(value)
+			*hash(&k) = digest(value)
 		}
 		d.Keys[id] = k
 		status = 500
@@ -222,8 +242,8 @@ func (a *App) updateKey(c *gin.Context, id string) {
 					k.ArchivedAt = &t
 				}
 				k.Enabled = false
-				// Restoring a key must not silently revive a shared hub key.
-				k.HubHash = ""
+				// Restoring a key must not silently revive what was shared.
+				k.HubHash, k.UsageHash = "", ""
 			} else if k.ArchivedAt != nil {
 				k.ArchivedAt = nil
 				k.Enabled = false

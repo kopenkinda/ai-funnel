@@ -173,6 +173,10 @@ func (a *App) dashboard(c *gin.Context) {
 		c.JSON(200, gin.H{"authenticated": true})
 		return
 	}
+	if id, ok := strings.CutPrefix(p, "shared/"); ok && m == "GET" {
+		a.sharedUsage(c, id)
+		return
+	}
 	if !a.authorized(c.Request) {
 		fail(c, 401, "Unlock the dashboard to continue.")
 		return
@@ -504,7 +508,11 @@ func (a *App) dashboard(c *gin.Context) {
 		return
 	}
 	if len(parts) == 3 && parts[0] == "keys" && parts[2] == "hub-token" && (m == "POST" || m == "DELETE") {
-		a.keyHubToken(c, parts[1], m == "POST")
+		a.keyAccess(c, parts[1], m == "POST", "sk-hub-", func(k *Key) *string { return &k.HubHash })
+		return
+	}
+	if len(parts) == 3 && parts[0] == "keys" && parts[2] == "usage-link" && (m == "POST" || m == "DELETE") {
+		a.keyAccess(c, parts[1], m == "POST", "", func(k *Key) *string { return &k.UsageHash })
 		return
 	}
 	if len(parts) == 3 && parts[0] == "keys" && parts[2] == "usage" && m == "GET" {
@@ -530,7 +538,7 @@ func (a *App) dashboard(c *gin.Context) {
 					k.ArchivedAt = &t
 				}
 				k.Enabled = false
-				k.HubHash = ""
+				k.HubHash, k.UsageHash = "", ""
 				d.Keys[k.ID] = k
 				return nil
 			}) {
@@ -567,10 +575,7 @@ func (a *App) state(c *gin.Context) {
 	for _, k := range d.Keys {
 		k = k.public()
 		k.RequestsToday = d.Usage[usageID(k.ID)]
-		k.Recent = map[string]PeriodUsage{}
-		for _, period := range budgetPeriods {
-			k.Recent[period] = d.periodUsage(k.ID, period, now())
-		}
+		k.Recent = d.recentUsage(k.ID)
 		keys = append(keys, k)
 	}
 	sort.Slice(keys, func(i, j int) bool { return keys[i].CreatedAt.Before(keys[j].CreatedAt) })
