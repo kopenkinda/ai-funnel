@@ -21,13 +21,16 @@ import {
 
 export function ProviderIcon({
   provider,
+  iconUrl,
   small = false,
   className,
 }: {
   provider: Provider;
+  iconUrl?: string;
   small?: boolean;
   className?: string;
 }) {
+  const [failedUrl, setFailedUrl] = useState<string>();
   return (
     <span
       aria-hidden="true"
@@ -37,7 +40,14 @@ export function ProviderIcon({
         className,
       )}
     >
-      {provider === "custom" ? (
+      {iconUrl && iconUrl !== failedUrl ? (
+        <img
+          src={iconUrl}
+          alt=""
+          className="size-full rounded-[22%] object-contain"
+          onError={() => setFailedUrl(iconUrl)}
+        />
+      ) : provider === "custom" ? (
         <Icon icon={Link01Icon} className="size-full text-muted-foreground" />
       ) : provider === "claude" ? (
         <img

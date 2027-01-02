@@ -58,6 +58,7 @@ type Connection struct {
 	BaseURL string `json:"baseUrl,omitempty"`
 	// A SOCKS5 URL, which may hold a login. An upstream key can have its own.
 	ProxyURL string   `json:"proxyUrl,omitempty"`
+	Icon     []byte   `json:"icon,omitempty"`
 	WireAPI  string   `json:"wireApi,omitempty"`
 	Models   []string `json:"models,omitempty"`
 	// Request modes the upstream accepts.

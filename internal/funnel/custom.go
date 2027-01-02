@@ -64,6 +64,7 @@ func (s customSettings) apply(conn *Connection) error {
 	if err := setProxy(&conn.ProxyURL, s.ProxyURL); err != nil {
 		return err
 	}
+	host := urlHost(conn.BaseURL)
 	setIfGiven(&conn.Enabled, s.Enabled)
 	setIfGiven(&conn.Name, s.Name)
 	setIfGiven(&conn.BaseURL, s.BaseURL)
@@ -87,6 +88,9 @@ func (s customSettings) apply(conn *Connection) error {
 	u, err := url.Parse(conn.BaseURL)
 	if err != nil || len(conn.BaseURL) > 2048 || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return fmt.Errorf("Supply an HTTP(S) base URL without credentials or query parameters.")
+	}
+	if urlHost(conn.BaseURL) != host {
+		conn.Icon = nil
 	}
 	if conn.Name == "" {
 		conn.Name = u.Hostname()
@@ -221,7 +225,7 @@ func publicCustomConnection(conn Connection) gin.H {
 		accounts[i] = Account{ID: account.ID, Name: account.Name, Plan: "Upstream key", Status: status, Quotas: []Quota{}, ProxyAddress: publicProxy(account.ProxyURL)}
 	}
 	return gin.H{"id": conn.ID, "provider": conn.Provider, "name": conn.Name, "enabled": conn.Enabled, "createdAt": conn.CreatedAt, "accounts": accounts, "archivedAccounts": []Account{}, "models": conn.Models, "syncedAt": nil, "error": nil, "hasApiKey": true, "hasManagementAccess": true,
-		"baseUrl": conn.BaseURL, "proxyAddress": publicProxy(conn.ProxyURL), "wireApi": conn.WireAPI, "supportsStreaming": conn.SupportsStreaming, "supportsNonStreaming": conn.SupportsNonStreaming, "supportsWebSockets": conn.SupportsWebSockets,
+		"iconUrl": connectionIconURL(conn), "baseUrl": conn.BaseURL, "proxyAddress": publicProxy(conn.ProxyURL), "wireApi": conn.WireAPI, "supportsStreaming": conn.SupportsStreaming, "supportsNonStreaming": conn.SupportsNonStreaming, "supportsWebSockets": conn.SupportsWebSockets,
 		"providerId": conn.ProviderID, "openCodeProviderId": conn.OpenCodeProviderID, "openCodePackage": conn.OpenCodePackage, "modelName": conn.ModelName, "modelContextWindow": conn.ModelContextWindow, "modelOutputLimit": conn.ModelOutputLimit}
 }
 
@@ -312,6 +316,25 @@ func (a *App) customRoute(c *gin.Context, conn Connection, parts []string, m str
 		if models, ok := discover(); ok {
 			a.changeCustomConnection(c, conn.ID, func(conn *Connection) error { conn.Models = models; return nil })
 		}
+	case len(parts) == 1 && parts[0] == "icon" && m == "GET" && len(conn.Icon) > 0:
+		c.Header("Cache-Control", "private, max-age=86400")
+		// An SVG opened on its own is a document. Keep its scripts from running here.
+		c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox")
+		c.Data(200, iconType(conn.Icon), conn.Icon)
+	case len(parts) == 1 && parts[0] == "icon" && m == "POST":
+		icon, err := findConnectionIcon(c.Request.Context(), iconHTTP, conn.BaseURL)
+		if err != nil {
+			fail(c, 502, "No icon found on the service's website.")
+			return true
+		}
+		baseURL := conn.BaseURL
+		a.changeCustomConnection(c, conn.ID, func(conn *Connection) error {
+			if conn.BaseURL != baseURL {
+				return fmt.Errorf("The base URL changed during the lookup. Try again.")
+			}
+			conn.Icon = icon
+			return nil
+		})
 	case len(parts) == 1 && parts[0] == "accounts" && m == "POST":
 		var b struct {
 			Name     string  `json:"name"`

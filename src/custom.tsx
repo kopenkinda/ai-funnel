@@ -44,6 +44,7 @@ import {
   FieldLabel,
   FieldLegend,
   FieldSet,
+  FieldTitle,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
@@ -178,7 +179,7 @@ export function CustomConnections({
                   className={cn("min-w-0", !c.enabled && "opacity-50")}
                 >
                   <span className="flex items-center gap-3">
-                    <ProviderIcon provider="custom" />
+                    <ProviderIcon provider="custom" iconUrl={c.iconUrl} />
                     <span className="min-w-0 wrap-anywhere">
                       <PrivateText>{c.name}</PrivateText>
                     </span>
@@ -299,7 +300,7 @@ export function CustomUsageOverview({
           <CardHeader>
             <CardTitle>
               <span className="flex min-w-0 items-center gap-2">
-                <ProviderIcon provider="custom" small />
+                <ProviderIcon provider="custom" iconUrl={c.iconUrl} small />
                 <span className="min-w-0 wrap-anywhere">
                   <PrivateText>{c.name}</PrivateText>
                 </span>
@@ -394,6 +395,8 @@ function CustomConnectionForm({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [iconBusy, setIconBusy] = useState(false);
+  const [iconUrl, setIconUrl] = useState(c?.iconUrl);
   const [wireApi, setWireApi] = useState(c?.wireApi ?? "responses");
   const [streaming, setStreaming] = useState(c?.supportsStreaming ?? true);
   const [nonStreaming, setNonStreaming] = useState(
@@ -431,6 +434,22 @@ function CustomConnectionForm({
       setError((e as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+  async function findIcon(id: string) {
+    setIconBusy(true);
+    setError("");
+    try {
+      const saved = await api<PublicConnection>(
+        `/connections/${id}/icon`,
+        "POST",
+      );
+      setIconUrl(saved.iconUrl);
+      await onSaved();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setIconBusy(false);
     }
   }
   const input = (
@@ -476,6 +495,27 @@ function CustomConnectionForm({
             "Name",
             { defaultValue: c?.name, maxLength: 80 },
             c ? undefined : "Optional. Defaults to the host name.",
+          )}
+          {c && (
+            <Field>
+              <FieldTitle>Icon</FieldTitle>
+              <div className="flex items-center gap-3">
+                <ProviderIcon provider="custom" iconUrl={iconUrl} />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={iconBusy || busy}
+                  onClick={() => void findIcon(c.id)}
+                >
+                  {iconBusy && <Spinner data-icon="inline-start" />}
+                  {iconUrl ? "Refresh icon" : "Find icon"}
+                </Button>
+              </div>
+              <FieldDescription>
+                Read from the website of the saved base URL.
+              </FieldDescription>
+            </Field>
           )}
           <Collapsible className="group/advanced flex flex-col gap-6">
             <CollapsibleTrigger className="-mx-2 flex items-center gap-2 self-start rounded-xl px-2 py-1 text-sm outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring">

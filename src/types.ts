@@ -49,6 +49,7 @@ export interface Account {
   };
 }
 export interface PublicConnection {
+  iconUrl?: string;
   id: string;
   provider: Provider;
   name: string;
